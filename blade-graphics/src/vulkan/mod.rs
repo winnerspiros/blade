@@ -373,6 +373,7 @@ pub struct Context {
     binding_array: bool,
     timing_supported: bool,
     memory_budget: bool,
+    pipeline_cache: vk::PipelineCache,
     inner: VulkanInstance,
     xr: Option<Mutex<xr::SessionState>>,
 }

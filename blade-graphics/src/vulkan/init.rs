@@ -1911,6 +1911,26 @@ impl super::Context {
             None
         };
 
+        let pipeline_cache = {
+            let props = &capabilities.properties;
+            let mut header = Vec::with_capacity(32);
+            header.extend_from_slice(&32u32.to_le_bytes());
+            header.extend_from_slice(&1u32.to_le_bytes());
+            header.extend_from_slice(&props.vendor_id.to_le_bytes());
+            header.extend_from_slice(&props.device_id.to_le_bytes());
+            header.extend_from_slice(&props.pipeline_cache_uuid);
+            // Hand the driver only a cache that it wrote itself.
+            let initial: &[u8] = match desc.pipeline_cache.get(4..32) {
+                Some(rest) if rest == &header[4..] => &desc.pipeline_cache,
+                _ => &[],
+            };
+            let info = vk::PipelineCacheCreateInfo::default().initial_data(initial);
+            unsafe { device.core.create_pipeline_cache(&info, None) }.unwrap_or_else(|error| {
+                log::warn!("Pipeline cache rejected: {error}");
+                vk::PipelineCache::null()
+            })
+        };
+
         Ok(super::Context {
             memory: Mutex::new(memory_manager),
             device,
@@ -1954,9 +1974,23 @@ impl super::Context {
             binding_array: capabilities.binding_array,
             timing_supported: capabilities.timing,
             memory_budget: capabilities.memory_budget,
+            pipeline_cache,
             inner,
             xr,
         })
+    }
+
+    /// The pipeline cache to save for `ContextDesc::pipeline_cache`.
+    pub fn pipeline_cache_data(&self) -> Vec<u8> {
+        if self.pipeline_cache == vk::PipelineCache::null() {
+            return Vec::new();
+        }
+        unsafe {
+            self.device
+                .core
+                .get_pipeline_cache_data(self.pipeline_cache)
+        }
+        .unwrap_or_default()
     }
 
     pub(super) fn set_object_name<T: vk::Handle>(&self, object: T, name: &str) {
@@ -2081,6 +2115,9 @@ impl Drop for super::Context {
                     .allocator
                     .cleanup(gpu_alloc_ash::AshMemoryDevice::wrap(&self.device.core));
             }
+            self.device
+                .core
+                .destroy_pipeline_cache(self.pipeline_cache, None);
             self.device.core.destroy_device(None);
             // inner.drop() destroys the Vulkan instance
         }

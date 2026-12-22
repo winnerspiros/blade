@@ -475,7 +475,7 @@ impl crate::traits::ShaderDevice for super::Context {
             let _compiler_guard = self.lock_pipeline_compiler();
             self.device
                 .core
-                .create_compute_pipelines(vk::PipelineCache::null(), &[create_info], None)
+                .create_compute_pipelines(self.pipeline_cache, &[create_info], None)
                 .unwrap_or_else(|(_, err)| {
                     panic!("Failed to create compute pipeline '{}': {err:?}", desc.name)
                 })
@@ -766,7 +766,7 @@ impl crate::traits::ShaderDevice for super::Context {
             let _compiler_guard = self.lock_pipeline_compiler();
             self.device
                 .core
-                .create_graphics_pipelines(vk::PipelineCache::null(), &[create_info], None)
+                .create_graphics_pipelines(self.pipeline_cache, &[create_info], None)
                 .unwrap_or_else(|(_, err)| {
                     panic!("Failed to create render pipeline '{}': {err:?}", desc.name)
                 })

@@ -162,6 +162,9 @@ pub struct ContextDesc {
     pub low_priority: bool,
     /// Force selection of a specific Device ID.
     pub device_id: Option<u32>,
+    /// Pipeline cache from `Context::pipeline_cache_data` of an earlier run.
+    /// Vulkan only; data from another driver or device is ignored.
+    pub pipeline_cache: Vec<u8>,
 }
 
 #[derive(Debug)]
