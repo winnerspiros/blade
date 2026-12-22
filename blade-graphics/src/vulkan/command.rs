@@ -815,16 +815,19 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
         };
 
         assert!(self.present.is_none());
-        let wa = &self.device.workarounds;
-        self.present = Some(if frame.xr_swapchain != 0 {
+        #[cfg(feature = "xr")]
+        if frame.xr_swapchain != 0 {
             self.end_xr_raw_image(frame.internal.image);
-            super::Presentation::Xr {
+            self.present = Some(super::Presentation::Xr {
                 swapchain: frame.xr_swapchain,
                 view_count: frame.xr_view_count,
                 target_size: frame.swapchain.target_size,
                 views: frame.xr_views,
-            }
-        } else {
+            });
+            return;
+        }
+        let wa = &self.device.workarounds;
+        self.present = Some({
             let barrier = vk::ImageMemoryBarrier {
                 old_layout: vk::ImageLayout::GENERAL,
                 new_layout: vk::ImageLayout::PRESENT_SRC_KHR,

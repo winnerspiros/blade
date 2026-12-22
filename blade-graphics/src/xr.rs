@@ -6,6 +6,7 @@
 use std::fmt;
 
 #[cfg(all(
+    feature = "xr",
     not(gles),
     any(
         vulkan,
@@ -20,12 +21,15 @@ pub use crate::hal::xr::{
     PassthroughStyle, ProjectionLayer, QuadLayer, RawLayer, Surface,
 };
 
-#[cfg(not(any(
-    vulkan,
-    windows,
-    target_os = "linux",
-    target_os = "android",
-    target_os = "freebsd"
+#[cfg(not(all(
+    feature = "xr",
+    any(
+        vulkan,
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd"
+    )
 )))]
 mod openxr {
     #[derive(Clone, Debug)]

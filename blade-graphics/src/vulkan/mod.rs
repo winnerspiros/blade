@@ -16,7 +16,9 @@ mod init;
 mod pipeline;
 mod resource;
 mod surface;
+#[cfg(feature = "xr")]
 pub(crate) mod xr;
+#[cfg(feature = "xr")]
 mod xr_ext;
 
 /// Shared Vulkan instance state used by both `Context::init` and `Context::enumerate`.
@@ -244,6 +246,7 @@ enum Presentation {
         acquire_semaphore: vk::Semaphore,
         present_semaphore: vk::Semaphore,
     },
+    #[cfg(feature = "xr")]
     Xr {
         swapchain: usize,
         view_count: u32,
@@ -257,6 +260,7 @@ pub struct Frame {
     swapchain: Swapchain,
     image_index: Option<u32>,
     internal: InternalFrame,
+    #[cfg(feature = "xr")]
     xr_swapchain: usize,
     xr_view_count: u32,
     xr_views: [crate::xr::View; MAX_XR_VIEWS],
@@ -313,6 +317,7 @@ impl Frame {
     }
 }
 
+#[cfg(feature = "xr")]
 impl Context {
     pub fn xr_session(&self) -> Option<openxr::Session<openxr::Vulkan>> {
         self.xr
@@ -375,6 +380,7 @@ pub struct Context {
     memory_budget: bool,
     pipeline_cache: vk::PipelineCache,
     inner: VulkanInstance,
+    #[cfg(feature = "xr")]
     xr: Option<Mutex<xr::SessionState>>,
 }
 
@@ -808,7 +814,9 @@ impl crate::traits::CommandDevice for Context {
                 signal_semaphores_all[1] = present_semaphore;
                 (1, 2)
             }
-            Some(Presentation::Xr { .. }) | None => (0, 1),
+            #[cfg(feature = "xr")]
+            Some(Presentation::Xr { .. }) => (0, 1),
+            None => (0, 1),
         };
         let mut timeline_info = vk::TimelineSemaphoreSubmitInfo::default()
             .wait_semaphore_values(&wait_values_all[..num_wait_semaphores])
@@ -859,6 +867,7 @@ impl crate::traits::CommandDevice for Context {
                         }
                     }
                 }
+                #[cfg(feature = "xr")]
                 Presentation::Xr {
                     swapchain,
                     view_count,

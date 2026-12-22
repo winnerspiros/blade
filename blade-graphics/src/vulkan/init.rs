@@ -940,6 +940,7 @@ impl super::VulkanInstance {
             }
         };
 
+        #[cfg(feature = "xr")]
         if let Some(ref xr) = desc.xr {
             let reqs = xr
                 .instance
@@ -1065,29 +1066,31 @@ impl super::VulkanInstance {
                 .flags(create_flags)
                 .enabled_layer_names(layer_strings)
                 .enabled_extension_names(extension_strings);
-            if let Some(ref xr_desc) = desc.xr {
-                let get_instance_proc_addr: openxr::sys::platform::VkGetInstanceProcAddr =
-                    unsafe { std::mem::transmute(entry.static_fn().get_instance_proc_addr) };
-                let raw_instance = unsafe {
-                    xr_desc
-                        .instance
-                        .create_vulkan_instance(
-                            xr_desc.system_id,
-                            get_instance_proc_addr,
-                            &create_info as *const _ as *const _,
+            match desc.xr {
+                #[cfg(feature = "xr")]
+                Some(ref xr_desc) => {
+                    let get_instance_proc_addr: openxr::sys::platform::VkGetInstanceProcAddr =
+                        unsafe { std::mem::transmute(entry.static_fn().get_instance_proc_addr) };
+                    let raw_instance = unsafe {
+                        xr_desc
+                            .instance
+                            .create_vulkan_instance(
+                                xr_desc.system_id,
+                                get_instance_proc_addr,
+                                &create_info as *const _ as *const _,
+                            )
+                            .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
+                            .map_err(|raw| crate::PlatformError::init(vk::Result::from_raw(raw)))?
+                    };
+                    unsafe {
+                        ash::Instance::load(
+                            entry.static_fn(),
+                            vk::Instance::from_raw(raw_instance as _),
                         )
-                        .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
-                        .map_err(|raw| crate::PlatformError::init(vk::Result::from_raw(raw)))?
-                };
-                unsafe {
-                    ash::Instance::load(
-                        entry.static_fn(),
-                        vk::Instance::from_raw(raw_instance as _),
-                    )
+                    }
                 }
-            } else {
-                unsafe { entry.create_instance(&create_info, None) }
-                    .map_err(crate::PlatformError::init)?
+                _ => unsafe { entry.create_instance(&create_info, None) }
+                    .map_err(crate::PlatformError::init)?,
             }
         };
 
@@ -1221,32 +1224,34 @@ impl super::Context {
         };
         let display_server = detect_display_server();
 
-        let (physical_device, capabilities) = if let Some(ref xr_desc) = desc.xr {
-            let xr_physical_device = unsafe {
-                xr_desc
-                    .instance
-                    .vulkan_graphics_device(
-                        xr_desc.system_id,
-                        inner.instance.core.handle().as_raw() as _,
-                    )
-                    .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
-            };
-            let physical_device = vk::PhysicalDevice::from_raw(xr_physical_device as _);
-            let capabilities = inspect_adapter(
-                physical_device,
-                &inner.instance,
-                inner.driver_api_version,
-                &desc,
-                &gpu_vendors,
-                display_server,
-            )
-            .map_err(|reason| {
-                warn_rejected(&inner.instance, physical_device, &reason);
-                NotSupportedError::NoSupportedDeviceFound
-            })?;
-            (physical_device, capabilities)
-        } else {
-            unsafe { inner.instance.core.enumerate_physical_devices() }
+        let (physical_device, capabilities) = match desc.xr {
+            #[cfg(feature = "xr")]
+            Some(ref xr_desc) => {
+                let xr_physical_device = unsafe {
+                    xr_desc
+                        .instance
+                        .vulkan_graphics_device(
+                            xr_desc.system_id,
+                            inner.instance.core.handle().as_raw() as _,
+                        )
+                        .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
+                };
+                let physical_device = vk::PhysicalDevice::from_raw(xr_physical_device as _);
+                let capabilities = inspect_adapter(
+                    physical_device,
+                    &inner.instance,
+                    inner.driver_api_version,
+                    &desc,
+                    &gpu_vendors,
+                    display_server,
+                )
+                .map_err(|reason| {
+                    warn_rejected(&inner.instance, physical_device, &reason);
+                    NotSupportedError::NoSupportedDeviceFound
+                })?;
+                (physical_device, capabilities)
+            }
+            _ => unsafe { inner.instance.core.enumerate_physical_devices() }
                 .map_err(crate::PlatformError::init)?
                 .into_iter()
                 .find_map(|phd| {
@@ -1262,7 +1267,7 @@ impl super::Context {
                     .ok()
                     .map(|caps| (phd, caps))
                 })
-                .ok_or(NotSupportedError::NoSupportedDeviceFound)?
+                .ok_or(NotSupportedError::NoSupportedDeviceFound)?,
         };
 
         log::debug!("Adapter {:#?}", capabilities);
@@ -1597,33 +1602,36 @@ impl super::Context {
 
             device_create_info = device_create_info.push_next(&mut device_features2);
 
-            if let Some(ref xr_desc) = desc.xr {
-                let get_instance_proc_addr: openxr::sys::platform::VkGetInstanceProcAddr =
-                    unsafe { std::mem::transmute(inner.entry.static_fn().get_instance_proc_addr) };
-                unsafe {
-                    let raw_device = xr_desc
-                        .instance
-                        .create_vulkan_device(
-                            xr_desc.system_id,
-                            get_instance_proc_addr,
-                            physical_device.as_raw() as *const ffi::c_void,
-                            &device_create_info as *const _ as *const ffi::c_void,
+            match desc.xr {
+                #[cfg(feature = "xr")]
+                Some(ref xr_desc) => {
+                    let get_instance_proc_addr: openxr::sys::platform::VkGetInstanceProcAddr = unsafe {
+                        std::mem::transmute(inner.entry.static_fn().get_instance_proc_addr)
+                    };
+                    unsafe {
+                        let raw_device = xr_desc
+                            .instance
+                            .create_vulkan_device(
+                                xr_desc.system_id,
+                                get_instance_proc_addr,
+                                physical_device.as_raw() as *const ffi::c_void,
+                                &device_create_info as *const _ as *const ffi::c_void,
+                            )
+                            .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
+                            .map_err(|raw| crate::PlatformError::init(vk::Result::from_raw(raw)))?;
+                        ash::Device::load(
+                            inner.instance.core.fp_v1_0(),
+                            vk::Device::from_raw(raw_device as _),
                         )
-                        .map_err(|_| NotSupportedError::NoSupportedDeviceFound)?
-                        .map_err(|raw| crate::PlatformError::init(vk::Result::from_raw(raw)))?;
-                    ash::Device::load(
-                        inner.instance.core.fp_v1_0(),
-                        vk::Device::from_raw(raw_device as _),
-                    )
+                    }
                 }
-            } else {
-                unsafe {
+                _ => unsafe {
                     inner
                         .instance
                         .core
                         .create_device(physical_device, &device_create_info, None)
                         .map_err(crate::PlatformError::init)?
-                }
+                },
             }
         };
 
@@ -1856,6 +1864,7 @@ impl super::Context {
             None
         };
 
+        #[cfg(feature = "xr")]
         let xr = if let Some(ref xr_desc) = desc.xr {
             let session_info = openxr::vulkan::SessionCreateInfo {
                 instance: inner.instance.core.handle().as_raw() as _,
@@ -1976,6 +1985,7 @@ impl super::Context {
             memory_budget: capabilities.memory_budget,
             pipeline_cache,
             inner,
+            #[cfg(feature = "xr")]
             xr,
         })
     }
@@ -2095,7 +2105,10 @@ impl super::Context {
 impl Drop for super::Context {
     fn drop(&mut self) {
         unsafe {
-            self.xr = None;
+            #[cfg(feature = "xr")]
+            {
+                self.xr = None;
+            }
             if let Ok(queue) = self.queue.lock() {
                 let _ = self.device.core.queue_wait_idle(queue.raw);
                 self.device

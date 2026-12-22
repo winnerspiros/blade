@@ -261,7 +261,7 @@ impl EnvironmentDepth {
         }
         let index = image.swapchain_index as usize;
         let view_of = |view: &xr::sys::EnvironmentDepthImageViewMETA| crate::xr::View {
-            pose: super::surface::pose_from_xr(view.pose),
+            pose: super::xr::pose_from_xr(view.pose),
             fov: crate::xr::Fov {
                 angle_left: view.fov.angle_left,
                 angle_right: view.fov.angle_right,
@@ -499,7 +499,7 @@ impl super::Context {
         location
             .location_flags
             .contains(valid)
-            .then(|| super::surface::pose_from_xr(location.pose))
+            .then(|| super::xr::pose_from_xr(location.pose))
     }
 
     /// The XR time `age` before now, such as when a camera took an image:

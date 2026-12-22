@@ -11,6 +11,11 @@ repository = "https://github.com/kvark/blade"
 [lib]
 
 [features]
+default = ["xr", "gles"]
+# OpenXR sessions and swapchains on Vulkan.
+xr = ["dep:openxr"]
+# The GLES backend, which `--cfg gles` and wasm32 pick.
+gles = ["dep:glow", "dep:egl", "dep:libc", "dep:libloading"]
 
 [dependencies]
 bitflags = { workspace = true }
@@ -108,16 +113,16 @@ gpu-alloc = "0.6"
 gpu-alloc-ash = "0.7"
 naga = { workspace = true, features = ["spv-out"] }
 slab = { workspace = true }
-openxr = { workspace = true }
+openxr = { workspace = true, optional = true }
 
 [target.'cfg(any(gles, target_arch = "wasm32"))'.dependencies]
-glow = "0.17"
+glow = { version = "0.17", optional = true }
 naga = { workspace = true, features = ["glsl-out"] }
 
 [target.'cfg(all(gles, not(target_arch = "wasm32")))'.dependencies]
-egl = { package = "khronos-egl", version = "6.0", features = ["dynamic"] }
-libc = "0.2"
-libloading = { version = "0.9" }
+egl = { package = "khronos-egl", version = "6.0", features = ["dynamic"], optional = true }
+libc = { version = "0.2", optional = true }
+libloading = { version = "0.9", optional = true }
 
 [target.'cfg(all(target_arch = "wasm32"))'.dependencies]
 wasm-bindgen = "0.2.83"
