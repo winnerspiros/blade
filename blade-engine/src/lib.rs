@@ -552,6 +552,7 @@ impl Engine {
             color_space: gpu::ColorSpace::Linear,
             transparent: false,
             allow_exclusive_full_screen: true,
+            frame_count: 0,
         }
     }
 

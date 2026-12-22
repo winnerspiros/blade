@@ -1663,6 +1663,9 @@ pub struct SurfaceConfig {
     pub color_space: ColorSpace,
     pub transparent: bool,
     pub allow_exclusive_full_screen: bool,
+    /// Swapchain images to ask for; 0 keeps the backend's choice.
+    /// Two images give one frame of latency. Vulkan only.
+    pub frame_count: u32,
 }
 
 #[derive(Copy, Clone, Debug, Default, Hash, Eq, PartialEq)]

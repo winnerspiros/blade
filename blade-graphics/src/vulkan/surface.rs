@@ -374,6 +374,10 @@ impl super::Context {
             ),
             crate::DisplaySync::Tear => (2, [vk::PresentModeKHR::IMMEDIATE].as_slice()),
         };
+        let requested_frame_count = match config.frame_count {
+            0 => requested_frame_count,
+            count => count,
+        };
         let mut effective_frame_count = requested_frame_count.max(capabilities.min_image_count);
         if capabilities.max_image_count != 0 {
             effective_frame_count = effective_frame_count.min(capabilities.max_image_count);
