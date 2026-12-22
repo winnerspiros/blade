@@ -1770,7 +1770,17 @@ impl super::Context {
             let memory_types =
                 &mem_properties.memory_types[..mem_properties.memory_type_count as usize];
             let limits = &capabilities.properties.limits;
-            let config = gpu_alloc::Config::i_am_prototyping(); //TODO?
+            // Chunks grow from 1 MiB to 8 MiB, so an app with little GPU data holds
+            // little; the prototyping preset grows them to 128 MiB.
+            let config = gpu_alloc::Config {
+                dedicated_threshold: 32 << 20,
+                preferred_dedicated_threshold: 1 << 20,
+                transient_dedicated_threshold: 16 << 20,
+                starting_free_list_chunk: 1 << 20,
+                final_free_list_chunk: 8 << 20,
+                minimal_buddy_size: 1 << 10,
+                initial_buddy_dedicated_size: 1 << 20,
+            };
 
             let properties = gpu_alloc::DeviceProperties {
                 max_memory_allocation_count: limits.max_memory_allocation_count,
@@ -1988,6 +1998,17 @@ impl super::Context {
             #[cfg(feature = "xr")]
             xr,
         })
+    }
+
+    /// Return the memory of freed resources to the driver, as on a trim
+    /// request from the system.
+    pub fn trim_memory(&self) {
+        let mut manager = self.memory.lock().unwrap();
+        unsafe {
+            manager
+                .allocator
+                .cleanup(gpu_alloc_ash::AshMemoryDevice::wrap(&self.device.core))
+        };
     }
 
     /// The pipeline cache to save for `ContextDesc::pipeline_cache`.
