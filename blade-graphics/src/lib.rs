@@ -189,6 +189,39 @@ impl From<PlatformError> for NotSupportedError {
     }
 }
 
+/// Why a surface gave no frame or no swapchain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceError {
+    /// No image was free before the timeout.
+    Timeout,
+    /// The surface changed size or shape: reconfigure it.
+    OutOfDate,
+    /// The window is gone: recreate the surface for the new window.
+    Lost,
+    /// Any other failure of the driver.
+    Other,
+}
+
+impl fmt::Display for SurfaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match *self {
+            Self::Timeout => "timed out",
+            Self::OutOfDate => "surface out of date",
+            Self::Lost => "surface lost",
+            Self::Other => "surface error",
+        })
+    }
+}
+
+impl std::error::Error for SurfaceError {}
+
+/// A frame acquired with a timeout.
+pub struct Acquired {
+    pub frame: Frame,
+    /// The swapchain still presents but no longer matches the surface.
+    pub suboptimal: bool,
+}
+
 /// Error indicating a GPU device failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceError {

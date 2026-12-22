@@ -847,8 +847,16 @@ impl crate::traits::CommandDevice for Context {
                     if !encoder.present_damage.is_empty() {
                         present_info = present_info.push_next(&mut present_regions);
                     }
-                    let ret = unsafe { khr_swapchain.queue_present(queue.raw, &present_info) };
-                    let _ = encoder.check_gpu_crash(ret);
+                    // A gone or changed window shows at the next acquire, as a value.
+                    match unsafe { khr_swapchain.queue_present(queue.raw, &present_info) } {
+                        Err(
+                            error @ (vk::Result::ERROR_OUT_OF_DATE_KHR
+                            | vk::Result::ERROR_SURFACE_LOST_KHR),
+                        ) => log::warn!("Present failed: {error}"),
+                        ret => {
+                            let _ = encoder.check_gpu_crash(ret);
+                        }
+                    }
                 }
                 Presentation::Xr {
                     swapchain,

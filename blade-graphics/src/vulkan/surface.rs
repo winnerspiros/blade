@@ -30,52 +30,66 @@ impl super::Surface {
         }
     }
 
+    fn empty_frame(&self) -> super::Frame {
+        super::Frame {
+            internal: self.frames.first().copied().unwrap_or_default(),
+            swapchain: self.swapchain,
+            image_index: None,
+            xr_swapchain: 0,
+            xr_view_count: 0,
+            xr_views: [crate::xr::View::default(); super::MAX_XR_VIEWS],
+        }
+    }
+
     pub fn acquire_frame(&mut self) -> super::Frame {
+        match self.try_acquire_frame(!0) {
+            Ok(acquired) => acquired.frame,
+            Err(error) => {
+                log::warn!("Acquire failed: {error}");
+                self.empty_frame()
+            }
+        }
+    }
+
+    /// Acquire the next image, waiting at most `timeout_ns` for it.
+    pub fn try_acquire_frame(
+        &mut self,
+        timeout_ns: u64,
+    ) -> Result<crate::Acquired, crate::SurfaceError> {
+        if self.swapchain.raw == vk::SwapchainKHR::null() {
+            return Err(crate::SurfaceError::OutOfDate);
+        }
         let acquire_semaphore = self.next_semaphore;
-        match unsafe {
+        let (index, suboptimal) = unsafe {
             self.device.acquire_next_image(
                 self.swapchain.raw,
-                !0,
+                timeout_ns,
                 acquire_semaphore,
                 vk::Fence::null(),
             )
-        } {
-            Ok((index, _suboptimal)) => {
-                self.next_semaphore = mem::replace(
-                    &mut self.frames[index as usize].acquire_semaphore,
-                    acquire_semaphore,
-                );
-                super::Frame {
-                    internal: self.frames[index as usize],
-                    swapchain: self.swapchain,
-                    image_index: Some(index),
-                    xr_swapchain: 0,
-                    xr_view_count: 0,
-                    xr_views: [crate::xr::View::default(); super::MAX_XR_VIEWS],
-                }
-            }
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
-                log::warn!("Acquire failed because the surface is out of date");
-                super::Frame {
-                    internal: self.frames[0],
-                    swapchain: self.swapchain,
-                    image_index: None,
-                    xr_swapchain: 0,
-                    xr_view_count: 0,
-                    xr_views: [crate::xr::View::default(); super::MAX_XR_VIEWS],
-                }
-            }
-            Err(other) => {
-                log::error!("Acquire image error: {}", other);
-                super::Frame {
-                    internal: self.frames[0],
-                    swapchain: self.swapchain,
-                    image_index: None,
-                    xr_swapchain: 0,
-                    xr_view_count: 0,
-                    xr_views: [crate::xr::View::default(); super::MAX_XR_VIEWS],
-                }
-            }
+        }
+        .map_err(map_surface_error)?;
+        self.next_semaphore = mem::replace(
+            &mut self.frames[index as usize].acquire_semaphore,
+            acquire_semaphore,
+        );
+        let mut frame = self.empty_frame();
+        frame.internal = self.frames[index as usize];
+        frame.image_index = Some(index);
+        Ok(crate::Acquired { frame, suboptimal })
+    }
+}
+
+fn map_surface_error(result: vk::Result) -> crate::SurfaceError {
+    match result {
+        vk::Result::TIMEOUT | vk::Result::NOT_READY => crate::SurfaceError::Timeout,
+        vk::Result::ERROR_OUT_OF_DATE_KHR => crate::SurfaceError::OutOfDate,
+        vk::Result::ERROR_SURFACE_LOST_KHR | vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR => {
+            crate::SurfaceError::Lost
+        }
+        other => {
+            log::error!("Surface error: {other}");
+            crate::SurfaceError::Other
         }
     }
 }
@@ -267,12 +281,39 @@ impl super::Context {
     }
 
     pub fn reconfigure_surface(&self, surface: &mut super::Surface, config: crate::SurfaceConfig) {
-        let khr_surface = self.inner.instance.surface.as_ref().unwrap();
+        if let Err(error) = self.try_reconfigure_surface(surface, config) {
+            log::error!("Surface reconfiguration failed: {error}");
+        }
+    }
 
-        let capabilities = unsafe {
-            khr_surface
-                .get_physical_device_surface_capabilities(self.physical_device, surface.raw)
-                .unwrap()
+    /// Rebuild the swapchain. On failure the old one is gone, and acquiring
+    /// reports `OutOfDate` until a reconfiguration succeeds.
+    pub fn try_reconfigure_surface(
+        &self,
+        surface: &mut super::Surface,
+        config: crate::SurfaceConfig,
+    ) -> Result<(), crate::SurfaceError> {
+        let khr_surface = self
+            .inner
+            .instance
+            .surface
+            .as_ref()
+            .ok_or(crate::SurfaceError::Other)?;
+        let fail = |surface: &mut super::Surface,
+                    error: crate::SurfaceError|
+         -> Result<(), crate::SurfaceError> {
+            unsafe { surface.deinit_swapchain(&self.device.core) };
+            Err(error)
+        };
+        if config.size.width == 0 || config.size.height == 0 {
+            return fail(surface, crate::SurfaceError::OutOfDate);
+        }
+
+        let capabilities = match unsafe {
+            khr_surface.get_physical_device_surface_capabilities(self.physical_device, surface.raw)
+        } {
+            Ok(capabilities) => capabilities,
+            Err(error) => return fail(surface, map_surface_error(error)),
         };
         if config.size.width < capabilities.min_image_extent.width
             || config.size.width > capabilities.max_image_extent.width
@@ -333,17 +374,23 @@ impl super::Context {
             ),
             crate::DisplaySync::Tear => (2, [vk::PresentModeKHR::IMMEDIATE].as_slice()),
         };
-        let effective_frame_count = requested_frame_count.max(capabilities.min_image_count);
+        let mut effective_frame_count = requested_frame_count.max(capabilities.min_image_count);
+        if capabilities.max_image_count != 0 {
+            effective_frame_count = effective_frame_count.min(capabilities.max_image_count);
+        }
 
-        let present_modes = unsafe {
-            khr_surface
-                .get_physical_device_surface_present_modes(self.physical_device, surface.raw)
-                .unwrap()
+        let present_modes = match unsafe {
+            khr_surface.get_physical_device_surface_present_modes(self.physical_device, surface.raw)
+        } {
+            Ok(modes) => modes,
+            Err(error) => return fail(surface, map_surface_error(error)),
         };
-        let present_mode = *mode_preferences
+        // FIFO is the one mode every driver has to offer.
+        let present_mode = mode_preferences
             .iter()
+            .copied()
             .find(|mode| present_modes.contains(mode))
-            .unwrap();
+            .unwrap_or(vk::PresentModeKHR::FIFO);
         log::info!("Using surface present mode {:?}", present_mode);
 
         let queue_families = [self.queue_family_index];
@@ -377,10 +424,11 @@ impl super::Context {
                 },
             )
         } else {
-            supported_formats = unsafe {
-                khr_surface
-                    .get_physical_device_surface_formats(self.physical_device, surface.raw)
-                    .unwrap()
+            supported_formats = match unsafe {
+                khr_surface.get_physical_device_surface_formats(self.physical_device, surface.raw)
+            } {
+                Ok(formats) => formats,
+                Err(error) => return fail(surface, map_surface_error(error)),
             };
             match config.color_space {
                 crate::ColorSpace::Linear => {
@@ -497,18 +545,23 @@ impl super::Context {
                     config.size.height
                 );
             }
-            error => panic!("Failed to create swapchain: {error:?}"),
+            error => return fail(surface, map_surface_error(error)),
         }
-        assert!(
-            !raw_swapchain.is_null(),
-            "Swapchain creation returned no handle"
-        );
+        if raw_swapchain.is_null() {
+            return fail(surface, crate::SurfaceError::Other);
+        }
 
         unsafe {
             surface.deinit_swapchain(&self.device.core);
         }
 
-        let images = unsafe { surface.device.get_swapchain_images(raw_swapchain).unwrap() };
+        let images = match unsafe { surface.device.get_swapchain_images(raw_swapchain) } {
+            Ok(images) => images,
+            Err(error) => {
+                unsafe { surface.device.destroy_swapchain(raw_swapchain, None) };
+                return Err(map_surface_error(error));
+            }
+        };
         let target_size = [config.size.width as u16, config.size.height as u16];
         let subresource_range = vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -558,6 +611,7 @@ impl super::Context {
             alpha,
             target_size,
         };
+        Ok(())
     }
 
     pub(super) fn present_xr(
