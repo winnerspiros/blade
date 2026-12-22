@@ -1040,6 +1040,8 @@ fn map_vertex_format(vertex_format: crate::VertexFormat) -> vk::Format {
         Vf::I32Vec2 => vk::Format::R32G32_SINT,
         Vf::I32Vec3 => vk::Format::R32G32B32_SINT,
         Vf::I32Vec4 => vk::Format::R32G32B32A32_SINT,
+        Vf::U16Vec4 => vk::Format::R16G16B16A16_UINT,
+        Vf::I16Vec2Norm => vk::Format::R16G16_SNORM,
     }
 }
 

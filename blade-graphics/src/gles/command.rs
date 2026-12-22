@@ -660,6 +660,8 @@ impl crate::VertexFormat {
             Self::I32Vec2 => (2, glow::INT),
             Self::I32Vec3 => (3, glow::INT),
             Self::I32Vec4 => (4, glow::INT),
+            Self::U16Vec4 => (4, glow::UNSIGNED_SHORT),
+            Self::I16Vec2Norm => (2, glow::SHORT),
         }
     }
 }
@@ -1332,7 +1334,10 @@ impl super::Command {
                         glow::FLOAT => gl.vertex_attrib_pointer_f32(
                             index, data_size, data_type, false, stride, offset,
                         ),
-                        glow::INT | glow::UNSIGNED_INT => gl
+                        glow::SHORT => gl.vertex_attrib_pointer_f32(
+                            index, data_size, data_type, true, stride, offset,
+                        ),
+                        glow::INT | glow::UNSIGNED_INT | glow::UNSIGNED_SHORT => gl
                             .vertex_attrib_pointer_i32(index, data_size, data_type, stride, offset),
                         _ => unreachable!(),
                     }

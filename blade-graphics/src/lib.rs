@@ -994,6 +994,10 @@ pub enum VertexFormat {
     I32Vec2,
     I32Vec3,
     I32Vec4,
+    /// Four 16-bit unsigned integers, read as `vec4<u32>`.
+    U16Vec4,
+    /// Two 16-bit signed integers scaled to -1..1, read as `vec2<f32>`.
+    I16Vec2Norm,
 }
 
 #[derive(Clone, Debug)]

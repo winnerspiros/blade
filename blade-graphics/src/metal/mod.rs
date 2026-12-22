@@ -512,6 +512,14 @@ fn map_vertex_format(
             metal::MTLVertexFormat::Int4,
             metal::MTLAttributeFormat::Int4,
         ),
+        crate::VertexFormat::U16Vec4 => (
+            metal::MTLVertexFormat::UShort4,
+            metal::MTLAttributeFormat::UShort4,
+        ),
+        crate::VertexFormat::I16Vec2Norm => (
+            metal::MTLVertexFormat::Short2Normalized,
+            metal::MTLAttributeFormat::Short2Normalized,
+        ),
     }
 }
 
