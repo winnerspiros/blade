@@ -193,34 +193,7 @@ impl super::Context {
             .swapchain
             .clone()
             .ok_or(crate::NotSupportedError::NoSupportedDeviceFound)?;
-
-        let raw = unsafe {
-            ash_window::create_surface(
-                &self.inner.entry,
-                &self.inner.instance.core,
-                window.display_handle().unwrap().as_raw(),
-                window.window_handle().unwrap().as_raw(),
-                None,
-            )
-            .map_err(crate::PlatformError::init)?
-        };
-
-        let khr_surface = self
-            .inner
-            .instance
-            .surface
-            .as_ref()
-            .ok_or(crate::NotSupportedError::PlatformNotSupported)?;
-        if unsafe {
-            khr_surface.get_physical_device_surface_support(
-                self.physical_device,
-                self.queue_family_index,
-                raw,
-            ) != Ok(true)
-        } {
-            log::warn!("Rejected for not presenting to the window surface");
-            return Err(crate::NotSupportedError::PlatformNotSupported);
-        }
+        let raw = self.create_raw_surface(window)?;
 
         let mut surface_info = vk::PhysicalDeviceSurfaceInfo2KHR {
             surface: raw,
@@ -266,6 +239,66 @@ impl super::Context {
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
         })
+    }
+
+    fn create_raw_surface<
+        I: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle,
+    >(
+        &self,
+        window: &I,
+    ) -> Result<vk::SurfaceKHR, crate::NotSupportedError> {
+        let khr_surface = self
+            .inner
+            .instance
+            .surface
+            .as_ref()
+            .ok_or(crate::NotSupportedError::PlatformNotSupported)?;
+        let display = window
+            .display_handle()
+            .map_err(|_| crate::NotSupportedError::PlatformNotSupported)?;
+        let handle = window
+            .window_handle()
+            .map_err(|_| crate::NotSupportedError::PlatformNotSupported)?;
+        let raw = unsafe {
+            ash_window::create_surface(
+                &self.inner.entry,
+                &self.inner.instance.core,
+                display.as_raw(),
+                handle.as_raw(),
+                None,
+            )
+            .map_err(crate::PlatformError::init)?
+        };
+        if unsafe {
+            khr_surface.get_physical_device_surface_support(
+                self.physical_device,
+                self.queue_family_index,
+                raw,
+            ) != Ok(true)
+        } {
+            log::warn!("Rejected for not presenting to the window surface");
+            unsafe { khr_surface.destroy_surface(raw, None) };
+            return Err(crate::NotSupportedError::PlatformNotSupported);
+        }
+        Ok(raw)
+    }
+
+    /// Move a surface to a new window, as Android hands out a new native
+    /// window on resume. The swapchain is gone until the next reconfigure.
+    pub fn recreate_surface<
+        I: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle,
+    >(
+        &self,
+        surface: &mut super::Surface,
+        window: &I,
+    ) -> Result<(), crate::NotSupportedError> {
+        unsafe { surface.deinit_swapchain(&self.device.core) };
+        if let Some(ref khr_surface) = self.inner.instance.surface {
+            unsafe { khr_surface.destroy_surface(mem::take(&mut surface.raw), None) };
+        }
+        surface.raw = self.create_raw_surface(window)?;
+        surface.swapchain.target_size = [0; 2];
+        Ok(())
     }
 
     pub fn destroy_surface(&self, surface: &mut super::Surface) {
