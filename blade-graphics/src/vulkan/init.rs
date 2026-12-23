@@ -1,3 +1,4 @@
+#[cfg(feature = "xr")]
 use ash::vk::Handle as _;
 use ash::{amd, ext, khr, vk};
 use naga::back::spv;
