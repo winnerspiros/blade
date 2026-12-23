@@ -1476,6 +1476,19 @@ impl crate::traits::PipelineEncoder for super::PipelineEncoder<'_, '_> {
             });
         }
 
+        if dsl.push {
+            let (ref push_descriptor, _) = *self.device.push_descriptor.as_ref().unwrap();
+            unsafe {
+                push_descriptor.cmd_push_descriptor_set_with_template(
+                    self.cmd_buf.raw,
+                    dsl.update_template,
+                    self.layout.raw,
+                    group,
+                    self.update_data.as_ptr() as *const _,
+                )
+            };
+            return;
+        }
         let vk_set = self
             .device
             .allocate_descriptor_set(&mut self.cmd_buf.descriptor_pool, dsl);
