@@ -171,6 +171,8 @@ pub struct ContextDesc {
 pub enum NotSupportedError {
     Platform(PlatformError),
     NoSupportedDeviceFound,
+    /// Why each device (or the instance) was turned down.
+    DevicesRejected(Vec<String>),
     PlatformNotSupported,
 }
 
@@ -179,6 +181,9 @@ impl fmt::Display for NotSupportedError {
         match *self {
             Self::Platform(ref e) => write!(f, "platform error: {}", e),
             Self::NoSupportedDeviceFound => f.write_str("no supported device found"),
+            Self::DevicesRejected(ref why) => {
+                write!(f, "no supported device found: {}", why.join("; "))
+            }
             Self::PlatformNotSupported => f.write_str("platform not supported"),
         }
     }

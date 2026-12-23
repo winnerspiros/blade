@@ -307,10 +307,18 @@ fn is_presentation_broken(
     }
 }
 
-fn warn_rejected(instance: &super::Instance, phd: vk::PhysicalDevice, reason: &str) {
+fn warn_rejected(instance: &super::Instance, phd: vk::PhysicalDevice, reason: &str) -> String {
     let properties = unsafe { instance.core.get_physical_device_properties(phd) };
     let name = unsafe { ffi::CStr::from_ptr(properties.device_name.as_ptr()) };
-    log::warn!("Rejected adapter {:?}: {}", name, reason);
+    let line = format!(
+        "{:?} (Vulkan {}.{}): {}",
+        name,
+        vk::api_version_major(properties.api_version),
+        vk::api_version_minor(properties.api_version),
+        reason
+    );
+    log::warn!("Rejected adapter {line}");
+    line
 }
 
 fn inspect_adapter(
@@ -945,7 +953,11 @@ impl super::VulkanInstance {
         let driver_api_version = match unsafe { entry.try_enumerate_instance_version() } {
             // Vulkan 1.1+
             Ok(Some(version)) => version,
-            Ok(None) => return Err(NotSupportedError::NoSupportedDeviceFound),
+            Ok(None) => {
+                return Err(NotSupportedError::DevicesRejected(vec![
+                    "the Vulkan loader is 1.0".to_string(),
+                ]));
+            }
             Err(err) => {
                 log::error!("try_enumerate_instance_version: {:?}", err);
                 return Err(crate::PlatformError::init(err).into());
@@ -1054,7 +1066,9 @@ impl super::VulkanInstance {
                     );
                 } else {
                     log::error!("Instance extension {:?} is not supported", inst_ext);
-                    return Err(NotSupportedError::NoSupportedDeviceFound);
+                    return Err(NotSupportedError::DevicesRejected(vec![format!(
+                        "instance extension {inst_ext:?} is not supported"
+                    )]));
                 }
             }
             if supported_instance_extensions.contains(&vk::KHR_PORTABILITY_ENUMERATION_NAME) {
@@ -1258,28 +1272,37 @@ impl super::Context {
                     display_server,
                 )
                 .map_err(|reason| {
-                    warn_rejected(&inner.instance, physical_device, &reason);
-                    NotSupportedError::NoSupportedDeviceFound
+                    NotSupportedError::DevicesRejected(vec![warn_rejected(
+                        &inner.instance,
+                        physical_device,
+                        &reason,
+                    )])
                 })?;
                 (physical_device, capabilities)
             }
-            _ => unsafe { inner.instance.core.enumerate_physical_devices() }
-                .map_err(crate::PlatformError::init)?
-                .into_iter()
-                .find_map(|phd| {
-                    inspect_adapter(
-                        phd,
-                        &inner.instance,
-                        inner.driver_api_version,
-                        &desc,
-                        &gpu_vendors,
-                        display_server,
-                    )
-                    .map_err(|reason| warn_rejected(&inner.instance, phd, &reason))
-                    .ok()
-                    .map(|caps| (phd, caps))
-                })
-                .ok_or(NotSupportedError::NoSupportedDeviceFound)?,
+            _ => {
+                // Each rejection's reason goes in the error too: apps without a `log` sink still see why.
+                let mut rejected = Vec::new();
+                unsafe { inner.instance.core.enumerate_physical_devices() }
+                    .map_err(crate::PlatformError::init)?
+                    .into_iter()
+                    .find_map(|phd| {
+                        inspect_adapter(
+                            phd,
+                            &inner.instance,
+                            inner.driver_api_version,
+                            &desc,
+                            &gpu_vendors,
+                            display_server,
+                        )
+                        .map_err(|reason| {
+                            rejected.push(warn_rejected(&inner.instance, phd, &reason))
+                        })
+                        .ok()
+                        .map(|caps| (phd, caps))
+                    })
+                    .ok_or(NotSupportedError::DevicesRejected(rejected))?
+            }
         };
 
         log::debug!("Adapter {:#?}", capabilities);
