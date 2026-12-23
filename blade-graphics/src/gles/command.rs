@@ -249,13 +249,20 @@ impl super::CommandEncoder {
 
         // issue the clears
         for (i, rt) in targets.colors.iter().enumerate() {
-            if let crate::InitOp::Clear(color) = rt.init_op {
-                self.commands.push(super::Command::ClearColor {
-                    draw_buffer: i as u32,
-                    color,
-                    ty: super::ColorType::Float, //TODO: get from the format
-                });
-            }
+            let color = match rt.init_op {
+                crate::InitOp::Clear(color) => match color {
+                    crate::TextureColor::TransparentBlack => [0.0; 4],
+                    crate::TextureColor::OpaqueBlack => [0.0, 0.0, 0.0, 1.0],
+                    crate::TextureColor::White => [1.0; 4],
+                },
+                crate::InitOp::ClearColor(color) => color,
+                crate::InitOp::Load | crate::InitOp::DontCare => continue,
+            };
+            self.commands.push(super::Command::ClearColor {
+                draw_buffer: i as u32,
+                color,
+                ty: super::ColorType::Float, //TODO: get from the format
+            });
         }
         if let Some(ref rt) = targets.depth_stencil
             && let crate::InitOp::Clear(color) = rt.init_op
@@ -1208,39 +1215,18 @@ impl super::Command {
                     ty,
                 } => match ty {
                     super::ColorType::Float => {
-                        gl.clear_buffer_f32_slice(
-                            glow::COLOR,
-                            draw_buffer,
-                            &match color {
-                                crate::TextureColor::TransparentBlack => [0.0; 4],
-                                crate::TextureColor::OpaqueBlack => [0.0, 0.0, 0.0, 1.0],
-                                crate::TextureColor::White => [1.0; 4],
-                            },
-                        );
+                        gl.clear_buffer_f32_slice(glow::COLOR, draw_buffer, &color);
                     }
                     super::ColorType::Uint => {
-                        gl.clear_buffer_u32_slice(
-                            glow::COLOR,
-                            draw_buffer,
-                            &match color {
-                                crate::TextureColor::TransparentBlack => [0; 4],
-                                crate::TextureColor::OpaqueBlack => [0, 0, 0, !0],
-                                crate::TextureColor::White => [!0; 4],
-                            },
-                        );
+                        let color = color.map(|c| if c > 0.0 { !0 } else { 0 });
+                        gl.clear_buffer_u32_slice(glow::COLOR, draw_buffer, &color);
                     }
                     super::ColorType::Sint => {
-                        gl.clear_buffer_i32_slice(
-                            glow::COLOR,
-                            draw_buffer,
-                            &match color {
-                                crate::TextureColor::TransparentBlack => [0; 4],
-                                crate::TextureColor::OpaqueBlack => [0, 0, 0, !0],
-                                crate::TextureColor::White => [!0; 4],
-                            },
-                        );
+                        let color = color.map(|c| if c > 0.0 { !0 } else { 0 });
+                        gl.clear_buffer_i32_slice(glow::COLOR, draw_buffer, &color);
                     }
                 },
+
                 Self::ClearDepthStencil { depth, stencil } => {
                     // The depth write mask gates the clear as much as it gates a draw,
                     // and it's left wherever the last bound pipeline put it. Every

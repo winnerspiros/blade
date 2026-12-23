@@ -1610,6 +1610,8 @@ impl Default for MultisampleState {
 pub enum InitOp {
     Load,
     Clear(TextureColor),
+    /// Clears a colour target to any linear RGBA value.
+    ClearColor([f32; 4]),
     DontCare,
 }
 

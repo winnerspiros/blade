@@ -319,7 +319,7 @@ enum Command {
     SetSingleColorTarget(u32, Option<crate::BlendState>, crate::ColorWrites),
     ClearColor {
         draw_buffer: u32,
-        color: crate::TextureColor,
+        color: [f32; 4],
         ty: ColorType,
     },
     ClearDepthStencil {

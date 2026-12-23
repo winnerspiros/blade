@@ -289,6 +289,12 @@ fn map_render_target(rt: &crate::RenderTarget) -> vk::RenderingAttachmentInfo<'s
 
             vk_info = vk_info.load_op(vk::AttachmentLoadOp::CLEAR).clear_value(cv);
         }
+        crate::InitOp::ClearColor(float32) => {
+            let cv = vk::ClearValue {
+                color: vk::ClearColorValue { float32 },
+            };
+            vk_info = vk_info.load_op(vk::AttachmentLoadOp::CLEAR).clear_value(cv);
+        }
     }
 
     if let crate::FinishOp::ResolveTo(resolve_view) = rt.finish_op {

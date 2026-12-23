@@ -485,6 +485,15 @@ impl super::CommandEncoder {
                         at_descriptor.setClearColor(clear_color);
                         metal::MTLLoadAction::Clear
                     }
+                    crate::InitOp::ClearColor([red, green, blue, alpha]) => {
+                        at_descriptor.setClearColor(metal::MTLClearColor {
+                            red: red.into(),
+                            green: green.into(),
+                            blue: blue.into(),
+                            alpha: alpha.into(),
+                        });
+                        metal::MTLLoadAction::Clear
+                    }
                     crate::InitOp::DontCare => metal::MTLLoadAction::DontCare,
                 };
                 at_descriptor.setLoadAction(load_action);
@@ -513,7 +522,9 @@ impl super::CommandEncoder {
                             at_descriptor.setClearDepth(clear_depth as f64);
                             metal::MTLLoadAction::Clear
                         }
-                        crate::InitOp::DontCare => metal::MTLLoadAction::DontCare,
+                        crate::InitOp::DontCare | crate::InitOp::ClearColor(_) => {
+                            metal::MTLLoadAction::DontCare
+                        }
                     };
                     let store_action = match rt.finish_op {
                         crate::FinishOp::Store | crate::FinishOp::Ignore => {
@@ -537,7 +548,9 @@ impl super::CommandEncoder {
                             at_descriptor.setClearStencil(clear_stencil);
                             metal::MTLLoadAction::Clear
                         }
-                        crate::InitOp::DontCare => metal::MTLLoadAction::DontCare,
+                        crate::InitOp::DontCare | crate::InitOp::ClearColor(_) => {
+                            metal::MTLLoadAction::DontCare
+                        }
                     };
                     let store_action = match rt.finish_op {
                         crate::FinishOp::Store | crate::FinishOp::Ignore => {
