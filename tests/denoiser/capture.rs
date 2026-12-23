@@ -147,6 +147,7 @@ fn compare_vehicle_denoising() {
                     format: gpu::TextureFormat::Rgba32Float,
                     alpha: gpu::AlphaMode::Ignored,
                     usage: gpu::TextureUsage::TARGET,
+                    transform: gpu::SurfaceTransform::Identity,
                 },
                 color_space: gpu::ColorSpace::Linear,
                 max_debug_lines: 16,
