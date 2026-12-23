@@ -298,6 +298,9 @@ impl<'a, const N: crate::ResourceIndex> crate::ShaderBindable
 
 impl super::TimingState {
     fn add(&mut self, label: &str) -> Option<usize> {
+        if self.paused {
+            return None;
+        }
         let index = self.pass_names.len() - self.submitted_count;
         if index == crate::limits::PASS_COUNT {
             log::warn!("Reached the maximum for `limits::PASS_COUNT`, skipping the timer");
@@ -356,6 +359,14 @@ impl super::TimingState {
 }
 
 impl super::CommandEncoder {
+    /// Turns pass timestamps off or back on, sparing their samples while
+    /// nobody reads them.
+    pub fn set_timing(&mut self, on: bool) {
+        if let Some(ref mut timing_state) = self.timing_state {
+            timing_state.paused = !on;
+        }
+    }
+
     fn begin_pass(&mut self, label: &str) {
         if self.enable_debug_groups {
             //HACK: close the previous group

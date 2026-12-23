@@ -223,6 +223,8 @@ struct TimingState {
     pass_names: crate::internal::StringBuffer,
     submitted_count: usize,
     calibration: Option<TimestampSample>,
+    /// Set by `CommandEncoder::set_timing(false)`: passes take no samples.
+    paused: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -845,6 +847,7 @@ impl crate::traits::CommandDevice for Context {
                 pass_names: Default::default(),
                 submitted_count: 0,
                 calibration: None,
+                paused: false,
             })
         } else {
             None

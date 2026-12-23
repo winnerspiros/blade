@@ -357,9 +357,17 @@ impl super::CommandEncoder {
         }
     }
 
+    /// Turns pass timestamps off or back on from the next `start`, sparing
+    /// their queries and calibration while nobody reads them.
+    pub fn set_timing(&mut self, on: bool) {
+        if let Some(ref mut timing) = self.timing {
+            timing.next_paused = !on;
+        }
+    }
+
     fn add_timestamp(&mut self, label: &str, stage: vk::PipelineStageFlags) {
         let cmd_buf = self.buffers[0].raw;
-        if let Some(ref mut timing) = self.timing {
+        if let Some(timing) = self.timing.as_mut().filter(|timing| !timing.paused) {
             let index = timing.pass_names.len() - timing.submitted_count;
             if index == crate::limits::PASS_COUNT {
                 log::warn!("Reached the maximum for `limits::PASS_COUNT`, skipping the timer");
@@ -413,13 +421,17 @@ impl super::CommandEncoder {
             .barrier_before(super::PassKind::Unknown)
             .or(self.boundary_source.take());
         self.add_marker("finish");
-        let done = self.timing.as_ref().map(|timing| {
-            (
-                (timing.pass_names.len() - timing.submitted_count) as u32,
-                timing.query_pool,
-                Self::timestamp_stage(boundary),
-            )
-        });
+        let done = self
+            .timing
+            .as_ref()
+            .filter(|timing| !timing.paused)
+            .map(|timing| {
+                (
+                    (timing.pass_names.len() - timing.submitted_count) as u32,
+                    timing.query_pool,
+                    Self::timestamp_stage(boundary),
+                )
+            });
         let cmd_buf = self.buffers.first_mut().unwrap();
         unsafe {
             if let Some((done_index, query_pool, stage)) = done {
@@ -753,6 +765,7 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
         self.buffers.rotate_left(1);
         if let Some(ref mut timing) = self.timing {
             timing.pass_names.truncate(timing.submitted_count);
+            timing.paused = timing.next_paused;
         }
         let cmd_buf = self.buffers.first_mut().unwrap();
         self.device
@@ -772,8 +785,12 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
                 .unwrap();
         }
 
-        if let Some(ref timing) = self.timing {
-            let query_pool = timing.query_pool;
+        if let Some(query_pool) = self
+            .timing
+            .as_ref()
+            .filter(|timing| !timing.paused)
+            .map(|timing| timing.query_pool)
+        {
             unsafe {
                 self.device.core.cmd_reset_query_pool(
                     cmd_buf.raw,

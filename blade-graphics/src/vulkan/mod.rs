@@ -549,6 +549,9 @@ struct TimingState {
     submitted_count: usize,
     calibration: Option<TimestampCalibration>,
     query_pool: vk::QueryPool,
+    /// No queries are written in this recording; `next_paused` takes over at `start`.
+    paused: bool,
+    next_paused: bool,
 }
 
 struct CrashHandler {
@@ -749,6 +752,8 @@ impl crate::traits::CommandDevice for Context {
                     pass_names: Default::default(),
                     submitted_count: 0,
                     calibration: None,
+                    paused: false,
+                    next_paused: false,
                     query_pool: unsafe {
                         self.device
                             .core
@@ -804,7 +809,8 @@ impl crate::traits::CommandDevice for Context {
         if let Some(ref mut timing) = encoder.timing {
             timing.pass_names.drain_prefix(timing.submitted_count);
             timing.submitted_count = timing.pass_names.len();
-            timing.calibration = Some(encoder.device.timing.as_ref().unwrap().calibrate());
+            timing.calibration =
+                (!timing.paused).then(|| encoder.device.timing.as_ref().unwrap().calibrate());
         }
         queue.last_progress += 1;
         let progress = queue.last_progress;
