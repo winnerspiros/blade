@@ -776,6 +776,12 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
             timing.paused = timing.next_paused;
         }
         let cmd_buf = self.buffers.first_mut().unwrap();
+        unsafe {
+            self.device
+                .core
+                .reset_command_pool(cmd_buf.pool, vk::CommandPoolResetFlags::empty())
+                .unwrap()
+        };
         self.device
             .reset_descriptor_pool(&mut cmd_buf.descriptor_pool);
         if let Some(ref mut scratch) = cmd_buf.scratch {
