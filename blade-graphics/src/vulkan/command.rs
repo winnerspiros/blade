@@ -892,12 +892,16 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
                 vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
                 vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
             )
-        } else {
+        } else if self.producer_kinds.is_empty() {
             (
                 vk::ImageLayout::GENERAL,
                 vk::PipelineStageFlags::ALL_COMMANDS,
                 vk::AccessFlags::MEMORY_WRITE | self.device.workarounds.extra_sync_src_access,
             )
+        } else {
+            // Earlier passes reach this one through the automatic barriers between them.
+            let (stages, accesses) = Self::producer_scope(self.producer_kinds);
+            (vk::ImageLayout::GENERAL, stages, accesses)
         };
         self.present = Some({
             let barrier = vk::ImageMemoryBarrier {
