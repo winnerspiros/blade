@@ -36,7 +36,6 @@ impl super::Surface {
             internal: self.frames.first().copied().unwrap_or_default(),
             swapchain: self.swapchain,
             image_index: None,
-            present_id: 0,
             #[cfg(feature = "xr")]
             xr_swapchain: 0,
             xr_view_count: 0,
@@ -79,30 +78,7 @@ impl super::Surface {
         let mut frame = self.empty_frame();
         frame.internal = self.frames[index as usize];
         frame.image_index = Some(index);
-        if self.present_wait.is_some() {
-            frame.present_id = self.next_present_id;
-            self.next_present_id += 1;
-        }
         Ok(crate::Acquired { frame, suboptimal })
-    }
-
-    /// Wait at most `timeout_ns` until the frame numbered `present_id` is on
-    /// screen. False on timeout; a frame of an earlier swapchain counts as shown.
-    pub fn wait_for_present(&mut self, present_id: u64, timeout_ns: u64) -> bool {
-        let Some(ref present_wait) = self.present_wait else {
-            return true;
-        };
-        if present_id < self.first_present_id || present_id >= self.next_present_id {
-            return true;
-        }
-        match unsafe { present_wait.wait_for_present(self.swapchain.raw, present_id, timeout_ns) } {
-            Ok(()) => true,
-            Err(vk::Result::TIMEOUT) => false,
-            Err(error) => {
-                log::warn!("Present wait failed: {error}");
-                true
-            }
-        }
     }
 }
 
@@ -194,9 +170,6 @@ impl super::Context {
                 transform: crate::SurfaceTransform::Identity,
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
-            present_wait: None,
-            next_present_id: 1,
-            first_present_id: 1,
         })
     }
 
@@ -626,12 +599,6 @@ impl super::Context {
                 xr_views: [vk::ImageView::null(); super::MAX_XR_VIEWS],
             });
         }
-        surface.present_wait = self
-            .device
-            .present_wait
-            .clone()
-            .filter(|_| config.present_wait);
-        surface.first_present_id = surface.next_present_id;
         surface.swapchain = super::Swapchain {
             raw: raw_swapchain,
             format,

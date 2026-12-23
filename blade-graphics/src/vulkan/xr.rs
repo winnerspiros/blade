@@ -180,7 +180,6 @@ impl crate::xr::Surface {
             internal: image.internal,
             swapchain: self.swapchain,
             image_index: Some(image.index),
-            present_id: 0,
             xr_swapchain: (&mut self.raw as *mut xr::Swapchain<xr::Vulkan>) as usize,
             xr_view_count,
             xr_views: frame.views,
