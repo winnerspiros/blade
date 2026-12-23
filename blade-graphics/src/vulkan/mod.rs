@@ -1,6 +1,5 @@
 use ash::{ext, khr, vk};
 use std::{
-    mem,
     num::NonZeroU32,
     path::PathBuf,
     ptr,
@@ -555,6 +554,8 @@ pub struct RenderPipeline {
 #[derive(Debug)]
 struct CommandBuffer {
     raw: vk::CommandBuffer,
+    /// Owned by this buffer alone, so `begin` resets the whole pool (cheaper than a buffer reset).
+    pool: vk::CommandPool,
     descriptor_pool: descriptor::DescriptorPool,
     scratch: Option<ScratchBuffer>,
 }
@@ -621,7 +622,6 @@ impl PassKinds {
 }
 
 pub struct CommandEncoder {
-    pool: vk::CommandPool,
     #[cfg(target_os = "linux")]
     queue_family_index: u32,
     buffers: Box<[CommandBuffer]>,
@@ -680,31 +680,29 @@ impl crate::traits::CommandDevice for Context {
     type SyncPoint = SyncPoint;
 
     fn create_command_encoder(&self, desc: super::CommandEncoderDesc) -> CommandEncoder {
-        let pool_info = vk::CommandPoolCreateInfo {
-            flags: vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
-            ..Default::default()
-        };
-        let pool = unsafe {
-            self.device
-                .core
-                .create_command_pool(&pool_info, None)
-                .unwrap()
-        };
-        let cmd_buf_info = vk::CommandBufferAllocateInfo {
-            command_pool: pool,
-            command_buffer_count: desc.buffer_count,
-            ..Default::default()
-        };
-        let cmd_buffers = unsafe {
-            self.device
-                .core
-                .allocate_command_buffers(&cmd_buf_info)
-                .unwrap()
-        };
-
-        let buffers = cmd_buffers
-            .into_iter()
-            .map(|raw| {
+        let buffers = (0..desc.buffer_count)
+            .map(|_| {
+                let pool_info = vk::CommandPoolCreateInfo {
+                    flags: vk::CommandPoolCreateFlags::TRANSIENT,
+                    ..Default::default()
+                };
+                let pool = unsafe {
+                    self.device
+                        .core
+                        .create_command_pool(&pool_info, None)
+                        .unwrap()
+                };
+                let cmd_buf_info = vk::CommandBufferAllocateInfo {
+                    command_pool: pool,
+                    command_buffer_count: 1,
+                    ..Default::default()
+                };
+                let raw = unsafe {
+                    self.device
+                        .core
+                        .allocate_command_buffers(&cmd_buf_info)
+                        .unwrap()[0]
+                };
                 if !desc.name.is_empty() {
                     self.set_object_name(raw, desc.name);
                 };
@@ -727,6 +725,7 @@ impl crate::traits::CommandDevice for Context {
                 });
                 CommandBuffer {
                     raw,
+                    pool,
                     descriptor_pool: Default::default(),
                     scratch,
                 }
@@ -749,7 +748,6 @@ impl crate::traits::CommandDevice for Context {
         };
 
         CommandEncoder {
-            pool,
             #[cfg(target_os = "linux")]
             queue_family_index: self.queue_family_index,
             buffers,
@@ -785,12 +783,8 @@ impl crate::traits::CommandDevice for Context {
 
     fn destroy_command_encoder(&self, command_encoder: &mut CommandEncoder) {
         for cmd_buf in command_encoder.buffers.iter_mut() {
-            let raw_cmd_buffers = [cmd_buf.raw];
-            unsafe {
-                self.device
-                    .core
-                    .free_command_buffers(command_encoder.pool, &raw_cmd_buffers);
-            }
+            // Destroying the pool frees its command buffer.
+            unsafe { self.device.core.destroy_command_pool(cmd_buf.pool, None) };
             self.device
                 .destroy_descriptor_pool(&mut cmd_buf.descriptor_pool);
             if let Some(ref scratch) = cmd_buf.scratch {
@@ -803,11 +797,6 @@ impl crate::traits::CommandDevice for Context {
                 });
             }
         }
-        unsafe {
-            self.device
-                .core
-                .destroy_command_pool(mem::take(&mut command_encoder.pool), None)
-        };
         if let Some(crash_handler) = command_encoder.crash_handler.take() {
             self.destroy_buffer(crash_handler.marker_buf);
         };
