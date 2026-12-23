@@ -1,6 +1,6 @@
 use ash::vk;
 use naga::back::spv;
-use std::{ffi, mem, str, sync, sync::atomic};
+use std::{ffi, mem, ptr, str, sync, sync::atomic};
 
 const DUMP_PREFIX: Option<&str> = None;
 
@@ -144,8 +144,15 @@ impl super::Context {
             naga_options_base
         };
 
-        let spv =
+        let mut spv =
             spv::write_vec(&module, &module_info, naga_options, Some(&pipeline_options)).unwrap();
+        for (set, layout) in group_layouts.iter().enumerate() {
+            for (binding, &(_, kind)) in layout.bindings.iter().enumerate() {
+                if let crate::ShaderBinding::YcbcrTexture { .. } = kind {
+                    super::ycbcr::combine(&mut spv, set as u32, binding as u32);
+                }
+            }
+        }
 
         if let Some(dump_prefix) = DUMP_PREFIX {
             let mut file_name = String::new();
@@ -228,6 +235,15 @@ impl super::Context {
         let mut template_offsets = Vec::with_capacity(layout.bindings.len());
         let mut binding_flags = Vec::with_capacity(layout.bindings.len());
         let mut descriptor_counts = super::descriptor::DescriptorCounts::default();
+        // Filled before any pointer into it is taken, so the pointers stay valid.
+        let immutable_samplers = layout
+            .bindings
+            .iter()
+            .map(|&(_, binding)| match binding {
+                crate::ShaderBinding::YcbcrTexture { sampler } => sampler.raw,
+                _ => vk::Sampler::null(),
+            })
+            .collect::<Vec<_>>();
         let mut inline_uniform_mask = 0u64;
         let mut update_offset = 0;
         for (binding_index, (&(_, binding), &access)) in layout
@@ -256,6 +272,12 @@ impl super::Context {
                     mem::size_of::<vk::DescriptorImageInfo>(),
                     count,
                     vk::DescriptorBindingFlags::PARTIALLY_BOUND,
+                ),
+                crate::ShaderBinding::YcbcrTexture { .. } => (
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    mem::size_of::<vk::DescriptorImageInfo>(),
+                    1u32,
+                    vk::DescriptorBindingFlags::empty(),
                 ),
                 crate::ShaderBinding::Sampler => (
                     vk::DescriptorType::SAMPLER,
@@ -317,11 +339,17 @@ impl super::Context {
             }
             descriptor_counts.add(descriptor_type, descriptor_count);
 
+            let immutable = &immutable_samplers[binding_index];
             vk_bindings.push(vk::DescriptorSetLayoutBinding {
                 binding: binding_index as u32,
                 descriptor_type,
                 descriptor_count,
                 stage_flags,
+                p_immutable_samplers: if *immutable == vk::Sampler::null() {
+                    ptr::null()
+                } else {
+                    immutable
+                },
                 ..Default::default()
             });
             template_entries.push(vk::DescriptorUpdateTemplateEntryKHR {

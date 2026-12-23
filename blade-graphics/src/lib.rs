@@ -1076,13 +1076,26 @@ impl ShaderFunction<'_> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShaderBinding {
     Texture,
-    TextureArray { count: u32 },
+    /// A texture read through an immutable Y'CbCr sampler (Vulkan on Android): the
+    /// shader samples it with a sampler variable named after it, with `_sampler` appended.
+    YcbcrTexture {
+        sampler: Sampler,
+    },
+    TextureArray {
+        count: u32,
+    },
     Sampler,
     Buffer,
-    BufferArray { count: u32 },
+    BufferArray {
+        count: u32,
+    },
     AccelerationStructure,
-    AccelerationStructureArray { count: u32 },
-    Plain { size: u32 },
+    AccelerationStructureArray {
+        count: u32,
+    },
+    Plain {
+        size: u32,
+    },
 }
 
 pub trait ShaderBindable: Clone + Copy + derive::HasShaderBinding {

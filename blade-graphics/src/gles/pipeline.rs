@@ -112,7 +112,8 @@ impl super::Context {
                             crate::ShaderBinding::TextureArray { .. }
                             | crate::ShaderBinding::BufferArray { .. }
                             | crate::ShaderBinding::AccelerationStructure
-                            | crate::ShaderBinding::AccelerationStructureArray { .. } => {
+                            | crate::ShaderBinding::AccelerationStructureArray { .. }
+                            | crate::ShaderBinding::YcbcrTexture { .. } => {
                                 unimplemented!()
                             }
                             crate::ShaderBinding::Plain { .. } => {
@@ -317,7 +318,8 @@ impl super::Context {
                             crate::ShaderBinding::TextureArray { .. }
                             | crate::ShaderBinding::BufferArray { .. }
                             | crate::ShaderBinding::AccelerationStructure
-                            | crate::ShaderBinding::AccelerationStructureArray { .. } => {
+                            | crate::ShaderBinding::AccelerationStructureArray { .. }
+                            | crate::ShaderBinding::YcbcrTexture { .. } => {
                                 unimplemented!()
                             }
                             crate::ShaderBinding::Plain { size } => {

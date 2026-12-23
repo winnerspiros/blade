@@ -178,6 +178,8 @@ struct AdapterCapabilities {
     global_low_priority: bool,
     unified_image_layouts: bool,
     memory_budget: bool,
+    /// Android hardware buffers import as Y'CbCr sampled images.
+    hardware_buffer: bool,
     bugs: SystemBugs,
 }
 
@@ -473,6 +475,7 @@ fn inspect_adapter(
         vk::PhysicalDeviceGlobalPriorityQueryFeaturesKHR::default();
     let mut pipeline_executable_features =
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default();
+    let mut ycbcr_features = vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default();
     let mut features2_khr = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut inline_uniform_block_features)
         .push_next(&mut timeline_semaphore_features)
@@ -510,6 +513,16 @@ fn inspect_adapter(
     }
     if atomic_float_extension {
         features2_khr = features2_khr.push_next(&mut atomic_float_features);
+    }
+    let hardware_buffer_extensions = cfg!(target_os = "android")
+        && [
+            vk::ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_NAME,
+            vk::EXT_QUEUE_FAMILY_FOREIGN_NAME,
+        ]
+        .iter()
+        .all(|&name| has(name));
+    if hardware_buffer_extensions {
+        features2_khr = features2_khr.push_next(&mut ycbcr_features);
     }
     unsafe {
         instance
@@ -881,6 +894,9 @@ fn inspect_adapter(
     log::info!("Unified image layouts: {unified_image_layouts}");
     let incremental_present = supported_extensions.contains(&vk::KHR_INCREMENTAL_PRESENT_NAME);
     let memory_budget = supported_extensions.contains(&vk::EXT_MEMORY_BUDGET_NAME);
+    let hardware_buffer =
+        hardware_buffer_extensions && ycbcr_features.sampler_ycbcr_conversion == vk::TRUE;
+    log::info!("Hardware buffer import: {hardware_buffer}");
 
     let device_information = unsafe {
         crate::DeviceInformation {
@@ -950,6 +966,7 @@ fn inspect_adapter(
         global_low_priority,
         unified_image_layouts,
         memory_budget,
+        hardware_buffer,
         bugs,
     })
 }
@@ -1453,6 +1470,10 @@ impl super::Context {
             if use_low_priority {
                 device_extensions.push(vk::KHR_GLOBAL_PRIORITY_NAME);
             }
+            if capabilities.hardware_buffer {
+                device_extensions.push(vk::ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_NAME);
+                device_extensions.push(vk::EXT_QUEUE_FAMILY_FOREIGN_NAME);
+            }
             if desc.timing && capabilities.calibrated_timestamps {
                 device_extensions.push(vk::EXT_CALIBRATED_TIMESTAMPS_NAME);
             }
@@ -1647,6 +1668,14 @@ impl super::Context {
                 device_create_info = device_create_info.push_next(&mut khr_unified_image_layouts);
             }
 
+            let mut ycbcr_conversion = vk::PhysicalDeviceSamplerYcbcrConversionFeatures {
+                sampler_ycbcr_conversion: vk::TRUE,
+                ..Default::default()
+            };
+            if capabilities.hardware_buffer {
+                device_create_info = device_create_info.push_next(&mut ycbcr_conversion);
+            }
+
             let mut core_features = vk::PhysicalDeviceFeatures::default();
             if capabilities.dual_source_blending {
                 core_features.dual_src_blend = vk::TRUE;
@@ -1805,6 +1834,13 @@ impl super::Context {
                 None
             },
             min_imported_host_pointer_alignment: capabilities.min_imported_host_pointer_alignment,
+            #[cfg(target_os = "android")]
+            hardware_buffer: capabilities.hardware_buffer.then(|| {
+                ash::android::external_memory_android_hardware_buffer::Device::new(
+                    &instance.core,
+                    &device_core,
+                )
+            }),
             core: device_core,
             device_information: capabilities.device_information,
             driver_id: capabilities.driver_id,

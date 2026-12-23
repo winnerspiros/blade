@@ -11,6 +11,11 @@ mod command;
 mod descriptor;
 #[cfg(target_os = "linux")]
 mod external;
+#[cfg(target_os = "android")]
+mod hardware_buffer;
+mod ycbcr;
+#[cfg(target_os = "android")]
+pub use hardware_buffer::{HardwareBufferFormat, HardwareBufferImage, YcbcrModel, YcbcrSampler};
 mod init;
 mod pipeline;
 mod resource;
@@ -205,6 +210,9 @@ struct Device {
     /// Driver-reported alignment for imported host pointers and
     /// allocation sizes (0 when `external_memory_host` is `None`).
     min_imported_host_pointer_alignment: u64,
+    /// `VK_ANDROID_external_memory_android_hardware_buffer`, with Y'CbCr conversion on.
+    #[cfg(target_os = "android")]
+    hardware_buffer: Option<ash::android::external_memory_android_hardware_buffer::Device>,
     command_scope: Option<CommandScopeDevice>,
     timing: Option<TimingDevice>,
     workarounds: Workarounds,
@@ -622,7 +630,7 @@ impl PassKinds {
 }
 
 pub struct CommandEncoder {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     queue_family_index: u32,
     buffers: Box<[CommandBuffer]>,
     device: Device,
@@ -748,7 +756,7 @@ impl crate::traits::CommandDevice for Context {
         };
 
         CommandEncoder {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             queue_family_index: self.queue_family_index,
             buffers,
             device: self.device.clone(),
