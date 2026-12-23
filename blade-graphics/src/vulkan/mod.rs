@@ -1,9 +1,10 @@
 use ash::{ext, khr, vk};
 use std::{
+    collections::VecDeque,
     num::NonZeroU32,
     path::PathBuf,
     ptr,
-    sync::{Mutex, atomic},
+    sync::{Arc, Mutex, atomic},
     time::{Duration, Instant},
 };
 
@@ -230,7 +231,8 @@ struct MemoryManager {
 struct Queue {
     raw: vk::Queue,
     timeline_semaphore: vk::Semaphore,
-    last_progress: u64,
+    /// Shared with surfaces that pace their acquires on submissions.
+    last_progress: Arc<atomic::AtomicU64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -266,6 +268,16 @@ pub struct Surface {
     next_present_id: u64,
     /// Ids below this belong to an earlier swapchain, which can't be waited on.
     first_present_id: u64,
+    /// Without present wait, frame latency is bounded by the GPU finishing earlier frames.
+    submit_pacing: Option<SubmitPacing>,
+}
+
+struct SubmitPacing {
+    device: Device,
+    timeline_semaphore: vk::Semaphore,
+    last_progress: Arc<atomic::AtomicU64>,
+    /// Queue progress seen at each recent acquire, oldest first.
+    acquired: VecDeque<u64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -828,15 +840,14 @@ impl crate::traits::CommandDevice for Context {
 
     fn submit(&self, encoder: &mut CommandEncoder) -> SyncPoint {
         let raw_cmd_buf = encoder.finish();
-        let mut queue = self.queue.lock().unwrap();
+        let queue = self.queue.lock().unwrap();
         if let Some(ref mut timing) = encoder.timing {
             timing.pass_names.drain_prefix(timing.submitted_count);
             timing.submitted_count = timing.pass_names.len();
             timing.calibration =
                 (!timing.paused).then(|| encoder.device.timing.as_ref().unwrap().calibrate());
         }
-        queue.last_progress += 1;
-        let progress = queue.last_progress;
+        let progress = queue.last_progress.fetch_add(1, atomic::Ordering::Relaxed) + 1;
         let command_buffers = [raw_cmd_buf];
         let wait_values_all = [0];
         let mut wait_semaphores_all = [vk::Semaphore::null()];

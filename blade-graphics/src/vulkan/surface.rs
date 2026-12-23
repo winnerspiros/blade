@@ -1,5 +1,9 @@
 use ash::vk::{self, Handle as _};
-use std::mem;
+use std::{
+    collections::VecDeque,
+    mem,
+    sync::{Arc, atomic},
+};
 
 impl super::Surface {
     pub fn info(&self) -> crate::SurfaceInfo {
@@ -88,8 +92,11 @@ impl super::Surface {
     }
 
     /// Hold back until at most `max_frame_latency` presents are not yet on
-    /// screen. A wait cut short by the timeout or a lost window goes on anyway.
-    fn wait_for_latency(&self, timeout_ns: u64) {
+    /// screen (or drawn). A wait cut short by the timeout or a lost window goes on anyway.
+    fn wait_for_latency(&mut self, timeout_ns: u64) {
+        if let Some(ref mut pacing) = self.submit_pacing {
+            pacing.wait(self.max_frame_latency as usize, timeout_ns);
+        }
         let Some(ref present_wait) = self.present_wait else {
             return;
         };
@@ -106,6 +113,28 @@ impl super::Surface {
         match unsafe { present_wait.wait_for_present(self.swapchain.raw, present_id, timeout_ns) } {
             Ok(()) | Err(vk::Result::TIMEOUT) => {}
             Err(error) => log::warn!("Present wait failed: {error}"),
+        }
+    }
+}
+
+impl super::SubmitPacing {
+    /// Wait for the GPU to finish what was submitted before the acquire
+    /// `latency - 1` acquires ago, so at most `latency` frames are in flight.
+    fn wait(&mut self, latency: usize, timeout_ns: u64) {
+        let progress = self.last_progress.load(atomic::Ordering::Relaxed);
+        self.acquired.push_back(progress);
+        if self.acquired.len() < latency {
+            return;
+        }
+        let values = [self.acquired.pop_front().unwrap_or(progress)];
+        let semaphores = [self.timeline_semaphore];
+        let wait_info = vk::SemaphoreWaitInfo::default()
+            .semaphores(&semaphores)
+            .values(&values);
+        let timeout_ns = timeout_ns.min(PRESENT_WAIT_NS);
+        match unsafe { self.device.wait_semaphores(&wait_info, timeout_ns) } {
+            Ok(()) | Err(vk::Result::TIMEOUT) => {}
+            Err(error) => log::warn!("Submission wait failed: {error}"),
         }
     }
 }
@@ -205,6 +234,7 @@ impl super::Context {
             max_frame_latency: 0,
             next_present_id: 1,
             first_present_id: 1,
+            submit_pacing: None,
         })
     }
 
@@ -396,8 +426,6 @@ impl super::Context {
         };
         let paced = config.max_frame_latency != 0;
         let requested_frame_count = match config.frame_count {
-            // Without present wait, FIFO acquire blocking on a full queue is the bound.
-            0 if paced && self.device.present_wait.is_none() => config.max_frame_latency + 1,
             0 => requested_frame_count,
             count => count,
         };
@@ -638,6 +666,16 @@ impl super::Context {
             });
         }
         surface.present_wait = self.device.present_wait.clone().filter(|_| paced);
+        // A swapchain shrunk to latency + 1 images misses vsyncs on 120 Hz Android.
+        surface.submit_pacing = (paced && surface.present_wait.is_none()).then(|| {
+            let queue = self.queue.lock().unwrap();
+            super::SubmitPacing {
+                device: self.device.clone(),
+                timeline_semaphore: queue.timeline_semaphore,
+                last_progress: Arc::clone(&queue.last_progress),
+                acquired: VecDeque::new(),
+            }
+        });
         surface.max_frame_latency = config.max_frame_latency;
         surface.first_present_id = surface.next_present_id;
         surface.swapchain = super::Swapchain {

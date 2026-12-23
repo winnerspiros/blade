@@ -1993,10 +1993,9 @@ impl super::Context {
                 .core
                 .get_device_queue(capabilities.queue_family_index, 0)
         };
-        let last_progress = 0;
         let mut timeline_info = vk::SemaphoreTypeCreateInfo {
             semaphore_type: vk::SemaphoreType::TIMELINE,
-            initial_value: last_progress,
+            initial_value: 0,
             ..Default::default()
         };
         let timeline_semaphore_create_info =
@@ -2107,7 +2106,7 @@ impl super::Context {
             queue: Mutex::new(super::Queue {
                 raw: queue,
                 timeline_semaphore,
-                last_progress,
+                last_progress: Default::default(),
             }),
             physical_device,
             naga_flags,
