@@ -817,7 +817,9 @@ impl crate::traits::CommandDevice for Context {
         let command_buffers = [raw_cmd_buf];
         let wait_values_all = [0];
         let mut wait_semaphores_all = [vk::Semaphore::null()];
-        let wait_stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+        // Only drawing waits for the swapchain image: earlier uploads and compute
+        // overlap the acquire. `init_texture` chains its transition to this stage.
+        let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
         let mut signal_semaphores_all = [queue.timeline_semaphore, vk::Semaphore::null()];
         let signal_values_all = [progress, 0];
         let (num_wait_semaphores, num_signal_sepahores) = match encoder.present {

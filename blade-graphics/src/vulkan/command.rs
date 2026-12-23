@@ -817,9 +817,10 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
             ..Default::default()
         };
         unsafe {
+            // Waiting on color output orders a frame's transition after its acquire.
             self.device.core.cmd_pipeline_barrier(
                 self.buffers[0].raw,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
                 vk::PipelineStageFlags::ALL_COMMANDS,
                 vk::DependencyFlags::empty(),
                 &[],
