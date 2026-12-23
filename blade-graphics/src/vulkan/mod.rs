@@ -163,6 +163,13 @@ struct Workarounds {
     extra_descriptor_pool_create_flags: vk::DescriptorPoolCreateFlags,
 }
 
+/// An extension's commands, or the core ones once the device's API version has it promoted.
+#[derive(Clone)]
+enum Promoted<T> {
+    Core,
+    Extension(T),
+}
+
 #[derive(Clone)]
 struct Device {
     core: ash::Device,
@@ -171,9 +178,9 @@ struct Device {
     swapchain: Option<khr::swapchain::Device>,
     /// Absent when the loader lacks `VK_EXT_debug_utils`.
     debug_utils: Option<ash::ext::debug_utils::Device>,
-    timeline_semaphore: khr::timeline_semaphore::Device,
-    /// Absent without `VK_KHR_dynamic_rendering`; only render passes use it.
-    dynamic_rendering: Option<khr::dynamic_rendering::Device>,
+    timeline_semaphore: Promoted<khr::timeline_semaphore::Device>,
+    /// Absent without dynamic rendering; only render passes use it.
+    dynamic_rendering: Option<Promoted<khr::dynamic_rendering::Device>>,
     ray_tracing: Option<RayTracingDevice>,
     buffer_device_address: bool,
     max_inline_uniform_block_size: u32,
@@ -881,10 +888,7 @@ impl crate::traits::CommandDevice for Context {
                         .semaphores(&semaphores)
                         .values(&semaphore_values);
                     unsafe {
-                        self.device
-                            .timeline_semaphore
-                            .wait_semaphores(&wait_info, !0)
-                            .unwrap();
+                        self.device.wait_semaphores(&wait_info, !0).unwrap();
                     }
                     self.present_xr(swapchain, view_count, target_size, views);
                 }
@@ -904,11 +908,7 @@ impl crate::traits::CommandDevice for Context {
             .semaphores(&semaphores)
             .values(&semaphore_values);
         let timeout_ns = map_timeout(timeout_ms);
-        match unsafe {
-            self.device
-                .timeline_semaphore
-                .wait_semaphores(&wait_info, timeout_ns)
-        } {
+        match unsafe { self.device.wait_semaphores(&wait_info, timeout_ns) } {
             Ok(()) => Ok(true),
             Err(vk::Result::TIMEOUT) => Ok(false),
             Err(vk::Result::ERROR_DEVICE_LOST) => Err(crate::DeviceError::DeviceLost),
@@ -1054,6 +1054,17 @@ struct BottomLevelAccelerationStructureInput<'a> {
 }
 
 impl Device {
+    unsafe fn wait_semaphores(
+        &self,
+        wait_info: &vk::SemaphoreWaitInfo<'_>,
+        timeout: u64,
+    ) -> ash::prelude::VkResult<()> {
+        match self.timeline_semaphore {
+            Promoted::Core => unsafe { self.core.wait_semaphores(wait_info, timeout) },
+            Promoted::Extension(ref e) => unsafe { e.wait_semaphores(wait_info, timeout) },
+        }
+    }
+
     fn get_device_address(&self, piece: &crate::BufferPiece) -> u64 {
         let vk_info = vk::BufferDeviceAddressInfo {
             buffer: piece.buffer.raw,

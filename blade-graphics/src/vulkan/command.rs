@@ -682,11 +682,20 @@ impl super::CommandEncoder {
             self.device
                 .core
                 .cmd_set_scissor(cmd_buf.raw, 0, &[render_area]);
-            self.device
+            match self
+                .device
                 .dynamic_rendering
                 .as_ref()
-                .expect("render passes require VK_KHR_dynamic_rendering")
-                .cmd_begin_rendering(cmd_buf.raw, &rendering_info);
+                .expect("render passes require dynamic rendering")
+            {
+                super::Promoted::Core => self
+                    .device
+                    .core
+                    .cmd_begin_rendering(cmd_buf.raw, &rendering_info),
+                super::Promoted::Extension(e) => {
+                    e.cmd_begin_rendering(cmd_buf.raw, &rendering_info)
+                }
+            }
         };
 
         super::RenderCommandEncoder {
@@ -1213,13 +1222,12 @@ impl<'a> super::RenderCommandEncoder<'a> {
 
 impl Drop for super::RenderCommandEncoder<'_> {
     fn drop(&mut self) {
-        unsafe {
-            self.device
-                .dynamic_rendering
-                .as_ref()
-                .unwrap()
-                .cmd_end_rendering(self.cmd_buf.raw)
-        };
+        match self.device.dynamic_rendering.as_ref().unwrap() {
+            super::Promoted::Core => unsafe {
+                self.device.core.cmd_end_rendering(self.cmd_buf.raw)
+            },
+            super::Promoted::Extension(e) => unsafe { e.cmd_end_rendering(self.cmd_buf.raw) },
+        }
         end_pass(self.device, self.cmd_buf.raw);
     }
 }

@@ -100,9 +100,11 @@ mod layer {
     pub const MESA_OVERLAY: &CStr = c"VK_LAYER_MESA_overlay";
 }
 
-const REQUIRED_DEVICE_EXTENSIONS: &[&ffi::CStr] = &[
-    vk::KHR_TIMELINE_SEMAPHORE_NAME,
-    vk::KHR_DESCRIPTOR_UPDATE_TEMPLATE_NAME,
+/// Device extensions always used, with the API version that made each core: drivers may leave those out
+/// of the list (the Android emulator's SwiftShader, Vulkan 1.3, lists no `VK_KHR_timeline_semaphore`).
+const REQUIRED_DEVICE_EXTENSIONS: &[(&ffi::CStr, u32)] = &[
+    (vk::KHR_TIMELINE_SEMAPHORE_NAME, vk::API_VERSION_1_2),
+    (vk::KHR_DESCRIPTOR_UPDATE_TEMPLATE_NAME, vk::API_VERSION_1_1),
 ];
 
 fn is_promoted_instance_extension(name: &ffi::CStr, api_version: u32) -> bool {
@@ -394,8 +396,8 @@ fn inspect_adapter(
         return Err(format!("Vulkan API version {} is below 1.1", api_version));
     }
 
-    for extension in REQUIRED_DEVICE_EXTENSIONS {
-        if !supported_extensions.contains(extension) {
+    for &(extension, core) in REQUIRED_DEVICE_EXTENSIONS {
+        if api_version < core && !supported_extensions.contains(&extension) {
             return Err(format!(
                 "required device extension {:?} is not supported",
                 extension
@@ -615,7 +617,8 @@ fn inspect_adapter(
         return Err("timeline semaphore feature is not supported".to_string());
     }
 
-    let dynamic_rendering = supported_extensions.contains(&vk::KHR_DYNAMIC_RENDERING_NAME)
+    let dynamic_rendering = (api_version >= vk::API_VERSION_1_3
+        || supported_extensions.contains(&vk::KHR_DYNAMIC_RENDERING_NAME))
         && dynamic_rendering_features.dynamic_rendering != 0;
     if !dynamic_rendering {
         if desc.presentation || desc.xr.is_some() {
@@ -1330,11 +1333,15 @@ impl super::Context {
             }
             let family_infos = [family_info];
 
-            let mut device_extensions = REQUIRED_DEVICE_EXTENSIONS.to_vec();
+            let mut device_extensions = REQUIRED_DEVICE_EXTENSIONS
+                .iter()
+                .filter(|&&(_, core)| capabilities.api_version < core)
+                .map(|&(name, _)| name)
+                .collect::<Vec<_>>();
             if capabilities.max_inline_uniform_block_size > 0 {
                 device_extensions.push(vk::EXT_INLINE_UNIFORM_BLOCK_NAME);
             }
-            if capabilities.dynamic_rendering {
+            if capabilities.dynamic_rendering && capabilities.api_version < vk::API_VERSION_1_3 {
                 device_extensions.push(vk::KHR_DYNAMIC_RENDERING_NAME);
             }
             if desc.presentation {
@@ -1697,10 +1704,24 @@ impl super::Context {
                 .debug_utils
                 .is_some()
                 .then(|| ext::debug_utils::Device::new(&instance.core, &device_core)),
-            timeline_semaphore: khr::timeline_semaphore::Device::new(&instance.core, &device_core),
-            dynamic_rendering: capabilities
-                .dynamic_rendering
-                .then(|| khr::dynamic_rendering::Device::new(&instance.core, &device_core)),
+            timeline_semaphore: if capabilities.api_version >= vk::API_VERSION_1_2 {
+                super::Promoted::Core
+            } else {
+                super::Promoted::Extension(khr::timeline_semaphore::Device::new(
+                    &instance.core,
+                    &device_core,
+                ))
+            },
+            dynamic_rendering: capabilities.dynamic_rendering.then(|| {
+                if capabilities.api_version >= vk::API_VERSION_1_3 {
+                    super::Promoted::Core
+                } else {
+                    super::Promoted::Extension(khr::dynamic_rendering::Device::new(
+                        &instance.core,
+                        &device_core,
+                    ))
+                }
+            }),
             ray_tracing: capabilities
                 .ray_tracing
                 .as_ref()
