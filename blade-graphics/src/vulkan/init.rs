@@ -321,6 +321,19 @@ fn inspect_adapter(
     gpu_vendors: &[u32],
     display_server: DisplayServer,
 ) -> Result<AdapterCapabilities, String> {
+    let supported_extension_properties = unsafe {
+        instance
+            .core
+            .enumerate_device_extension_properties(phd)
+            .unwrap()
+    };
+    let supported_extensions = supported_extension_properties
+        .iter()
+        .map(|ext_prop| unsafe { ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()) })
+        .collect::<Vec<_>>();
+    // Only structures of supported extensions are chained: a driver may abort on one it does not know (the
+    // Android emulator's gfxstream does on the acceleration structure's).
+    let has = |name: &'static ffi::CStr| supported_extensions.contains(&name);
     let mut inline_uniform_block_properties =
         vk::PhysicalDeviceInlineUniformBlockPropertiesEXT::default();
     let mut timeline_semaphore_properties =
@@ -340,11 +353,15 @@ fn inspect_adapter(
         .push_next(&mut inline_uniform_block_properties)
         .push_next(&mut timeline_semaphore_properties)
         .push_next(&mut descriptor_indexing_properties)
-        .push_next(&mut acceleration_structure_properties)
-        .push_next(&mut portability_subset_properties)
         .push_next(&mut subgroup_properties)
         .push_next(&mut subgroup_control_properties)
         .push_next(&mut driver_properties);
+    if has(vk::KHR_ACCELERATION_STRUCTURE_NAME) {
+        properties2_khr = properties2_khr.push_next(&mut acceleration_structure_properties);
+    }
+    if has(vk::KHR_PORTABILITY_SUBSET_NAME) {
+        properties2_khr = properties2_khr.push_next(&mut portability_subset_properties);
+    }
     unsafe {
         instance
             .get_physical_device_properties2
@@ -369,16 +386,6 @@ fn inspect_adapter(
         return Err(format!("Vulkan API version {} is below 1.1", api_version));
     }
 
-    let supported_extension_properties = unsafe {
-        instance
-            .core
-            .enumerate_device_extension_properties(phd)
-            .unwrap()
-    };
-    let supported_extensions = supported_extension_properties
-        .iter()
-        .map(|ext_prop| unsafe { ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()) })
-        .collect::<Vec<_>>();
     for extension in REQUIRED_DEVICE_EXTENSIONS {
         if !supported_extensions.contains(extension) {
             return Err(format!(
@@ -456,13 +463,17 @@ fn inspect_adapter(
         .push_next(&mut dynamic_rendering_features)
         .push_next(&mut descriptor_indexing_features)
         .push_next(&mut buffer_device_address_features)
-        .push_next(&mut acceleration_structure_features)
-        .push_next(&mut ray_query_features)
         .push_next(&mut cooperative_matrix_features)
         .push_next(&mut float16_int8_features)
         .push_next(&mut storage_16bit_features)
         .push_next(&mut integer_dot_product_features)
         .push_next(&mut unified_image_layouts_features);
+    if has(vk::KHR_ACCELERATION_STRUCTURE_NAME) {
+        features2_khr = features2_khr.push_next(&mut acceleration_structure_features);
+    }
+    if has(vk::KHR_RAY_QUERY_NAME) {
+        features2_khr = features2_khr.push_next(&mut ray_query_features);
+    }
     if matrix2_available {
         features2_khr = features2_khr.push_next(&mut matrix2_features);
     }
