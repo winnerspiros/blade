@@ -73,10 +73,6 @@ fn validation_capabilities(device_caps: &super::Capabilities) -> naga::valid::Ca
         naga::valid::Capabilities::SUBGROUP | naga::valid::Capabilities::SUBGROUP_BARRIER,
         true,
     );
-    // `quantizeToF16`, `pack2x16float` and `unpack2x16float` only store
-    // f16-precision values inside f32, so they don't need the `f16`
-    // extension. Every backend we target supports them.
-    caps.set(naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32, true);
     caps
 }
 

@@ -47,6 +47,7 @@ impl super::Context {
                         descriptor_set: group_index as u32,
                         binding: binding_index as u32,
                         binding_array_size,
+                        external_texture: false,
                     },
                 );
             }
