@@ -253,6 +253,7 @@ pub struct Surface {
     full_screen_exclusive: bool,
     /// Set while the configuration asks for present ids and the device has them.
     present_wait: Option<khr::present_wait::Device>,
+    max_frame_latency: u32,
     next_present_id: u64,
     /// Ids below this belong to an earlier swapchain, which can't be waited on.
     first_present_id: u64,
@@ -290,11 +291,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The number its present carries, for `Surface::wait_for_present`.
-    pub fn present_id(&self) -> Option<u64> {
-        (self.present_id != 0).then_some(self.present_id)
-    }
-
     pub fn texture(&self) -> Texture {
         Texture {
             raw: self.internal.image,

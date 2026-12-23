@@ -62,6 +62,7 @@ impl super::Surface {
         if self.swapchain.raw == vk::SwapchainKHR::null() {
             return Err(crate::SurfaceError::OutOfDate);
         }
+        self.wait_for_latency(timeout_ns);
         let acquire_semaphore = self.next_semaphore;
         let (index, suboptimal) = unsafe {
             self.device.acquire_next_image(
@@ -86,25 +87,31 @@ impl super::Surface {
         Ok(crate::Acquired { frame, suboptimal })
     }
 
-    /// Wait at most `timeout_ns` until the frame numbered `present_id` is on
-    /// screen. False on timeout; a frame of an earlier swapchain counts as shown.
-    pub fn wait_for_present(&mut self, present_id: u64, timeout_ns: u64) -> bool {
+    /// Hold back until at most `max_frame_latency` presents are not yet on
+    /// screen. A wait cut short by the timeout or a lost window goes on anyway.
+    fn wait_for_latency(&self, timeout_ns: u64) {
         let Some(ref present_wait) = self.present_wait else {
-            return true;
+            return;
         };
-        if present_id < self.first_present_id || present_id >= self.next_present_id {
-            return true;
+        let Some(present_id) = self
+            .next_present_id
+            .checked_sub(self.max_frame_latency.into())
+        else {
+            return;
+        };
+        if present_id < self.first_present_id {
+            return;
         }
+        let timeout_ns = timeout_ns.min(PRESENT_WAIT_NS);
         match unsafe { present_wait.wait_for_present(self.swapchain.raw, present_id, timeout_ns) } {
-            Ok(()) => true,
-            Err(vk::Result::TIMEOUT) => false,
-            Err(error) => {
-                log::warn!("Present wait failed: {error}");
-                true
-            }
+            Ok(()) | Err(vk::Result::TIMEOUT) => {}
+            Err(error) => log::warn!("Present wait failed: {error}"),
         }
     }
 }
+
+/// Longest a present wait holds an acquire, so a frame never shown can't stall it.
+const PRESENT_WAIT_NS: u64 = 100_000_000;
 
 /// The display's turn when it is one drawing can take on, else none.
 fn map_transform(
@@ -195,6 +202,7 @@ impl super::Context {
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
             present_wait: None,
+            max_frame_latency: 0,
             next_present_id: 1,
             first_present_id: 1,
         })
@@ -386,7 +394,10 @@ impl super::Context {
             ),
             crate::DisplaySync::Tear => (2, [vk::PresentModeKHR::IMMEDIATE].as_slice()),
         };
+        let paced = config.max_frame_latency != 0;
         let requested_frame_count = match config.frame_count {
+            // Without present wait, FIFO acquire blocking on a full queue is the bound.
+            0 if paced && self.device.present_wait.is_none() => config.max_frame_latency + 1,
             0 => requested_frame_count,
             count => count,
         };
@@ -626,11 +637,8 @@ impl super::Context {
                 xr_views: [vk::ImageView::null(); super::MAX_XR_VIEWS],
             });
         }
-        surface.present_wait = self
-            .device
-            .present_wait
-            .clone()
-            .filter(|_| config.present_wait);
+        surface.present_wait = self.device.present_wait.clone().filter(|_| paced);
+        surface.max_frame_latency = config.max_frame_latency;
         surface.first_present_id = surface.next_present_id;
         surface.swapchain = super::Swapchain {
             raw: raw_swapchain,
