@@ -342,7 +342,7 @@ impl super::TimingState {
             .pass_names
             .iter()
             .take(n)
-            .zip(counters.chunks_exact(2))
+            .zip(counters.as_chunks::<2>().0)
             .map(|(name, samples)| {
                 if (begin.gpu_ns..=end.gpu_ns).contains(&samples[0]) {
                     done = done.max(map_gpu_ns(begin, end, samples[0]));
