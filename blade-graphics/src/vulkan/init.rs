@@ -2079,6 +2079,8 @@ impl super::Context {
             None
         };
 
+        let (driver_cache, spirv_cache) =
+            super::spirv_cache::SpirvCache::load(&desc.pipeline_cache);
         let pipeline_cache = {
             let props = &capabilities.properties;
             let mut header = Vec::with_capacity(32);
@@ -2088,8 +2090,8 @@ impl super::Context {
             header.extend_from_slice(&props.device_id.to_le_bytes());
             header.extend_from_slice(&props.pipeline_cache_uuid);
             // Hand the driver only a cache that it wrote itself.
-            let initial: &[u8] = match desc.pipeline_cache.get(4..32) {
-                Some(rest) if rest == &header[4..] => &desc.pipeline_cache,
+            let initial: &[u8] = match driver_cache.get(4..32) {
+                Some(rest) if rest == &header[4..] => driver_cache,
                 _ => &[],
             };
             let info = vk::PipelineCacheCreateInfo::default().initial_data(initial);
@@ -2143,6 +2145,7 @@ impl super::Context {
             timing_supported: capabilities.timing,
             memory_budget: capabilities.memory_budget,
             pipeline_cache,
+            spirv_cache: Mutex::new(spirv_cache),
             inner,
             #[cfg(feature = "xr")]
             xr,
@@ -2162,15 +2165,21 @@ impl super::Context {
 
     /// The pipeline cache to save for `ContextDesc::pipeline_cache`.
     pub fn pipeline_cache_data(&self) -> Vec<u8> {
-        if self.pipeline_cache == vk::PipelineCache::null() {
-            return Vec::new();
-        }
-        unsafe {
-            self.device
-                .core
-                .get_pipeline_cache_data(self.pipeline_cache)
-        }
-        .unwrap_or_default()
+        let driver = if self.pipeline_cache == vk::PipelineCache::null() {
+            Vec::new()
+        } else {
+            unsafe {
+                self.device
+                    .core
+                    .get_pipeline_cache_data(self.pipeline_cache)
+            }
+            .unwrap_or_default()
+        };
+        self.spirv_cache.lock().unwrap().save(&driver)
+    }
+
+    pub(crate) fn knows_shader(&self, key: u64) -> bool {
+        self.spirv_cache.lock().unwrap().knows_shader(key)
     }
 
     pub(super) fn set_object_name<T: vk::Handle>(&self, object: T, name: &str) {

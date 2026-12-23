@@ -76,42 +76,64 @@ fn validation_capabilities(device_caps: &super::Capabilities) -> naga::valid::Ca
     caps
 }
 
+/// The naga revision pinned in the workspace `Cargo.toml` (a test keeps them equal).
+/// SPIR-V cached by another revision is ignored.
+pub(crate) const NAGA_REV: &str = "744a93f35c79dc6f12c98e4eb10d494194e06245";
+
+fn parse(source: &str) -> Result<naga::Module, &'static str> {
+    naga::front::wgsl::parse_str(source).map_err(|e| {
+        eprintln!("{}", e.emit_to_string_with_path(source, ""));
+        "compilation failed"
+    })
+}
+
+fn validate(
+    module: &naga::Module,
+    source: &str,
+    caps: naga::valid::Capabilities,
+) -> Result<naga::valid::ModuleInfo, &'static str> {
+    // Bindings are set up at pipeline creation, ignore here
+    let flags = naga::valid::ValidationFlags::all() ^ naga::valid::ValidationFlags::BINDINGS;
+    naga::valid::Validator::new(flags, caps)
+        .validate(module)
+        .map_err(|e| {
+            crate::util::emit_annotated_error(&e, "", source);
+            crate::util::print_err(&e);
+            "validation failed"
+        })
+}
+
 impl super::Context {
-    fn validate_module(
-        &self,
-        module: &naga::Module,
-        source: &str,
-    ) -> Result<naga::valid::ModuleInfo, &'static str> {
-        // Bindings are set up at pipeline creation, ignore here
-        let flags = naga::valid::ValidationFlags::all() ^ naga::valid::ValidationFlags::BINDINGS;
-        let caps = validation_capabilities(&self.capabilities());
-
-        naga::valid::Validator::new(flags, caps)
-            .validate(module)
-            .map_err(|e| {
-                crate::util::emit_annotated_error(&e, "", source);
-                crate::util::print_err(&e);
-                "validation failed"
-            })
-    }
-
     pub fn try_create_shader(
         &self,
         desc: super::ShaderDesc,
     ) -> Result<super::Shader, &'static str> {
-        let module = match desc.naga_module {
-            Some(module) => module,
-            None => naga::front::wgsl::parse_str(desc.source).map_err(|e| {
-                eprintln!("{}", e.emit_to_string_with_path(desc.source, ""));
-                "compilation failed"
-            })?,
-        };
-        let info = self.validate_module(&module, desc.source)?;
-        Ok(super::Shader {
-            module,
-            info,
+        use std::fmt::Write as _;
+        let caps = validation_capabilities(&self.capabilities());
+        // A given module isn't hashable; only shaders from source are cached.
+        let key = desc.naga_module.is_none().then(|| {
+            let mut hasher = crate::util::StableHasher::new();
+            let version = env!("CARGO_PKG_VERSION");
+            let _ = write!(hasher, "{version} {NAGA_REV} {caps:?} {}", desc.source);
+            hasher.finish()
+        });
+        let shader = super::Shader {
+            naga: Default::default(),
             source: desc.source.to_owned(),
-        })
+            caps,
+            key,
+        };
+        // Parsing waits for a pipeline the SPIR-V cache misses if this
+        // source already passed validation on an earlier run.
+        if !key.is_some_and(|key| self.knows_shader(key)) {
+            let module = match desc.naga_module {
+                Some(module) => module,
+                None => parse(desc.source)?,
+            };
+            let info = validate(&module, desc.source, caps)?;
+            let _ = shader.naga.set((module, info));
+        }
+        Ok(shader)
     }
 
     pub fn create_shader(&self, desc: super::ShaderDesc) -> super::Shader {
@@ -136,20 +158,23 @@ impl<'a> super::ShaderFunction<'a> {
     ///
     /// The returned module has this entry point alone, at index 0.
     pub(crate) fn resolve_entry_point(&self) -> (naga::Module, Cow<'a, naga::valid::ModuleInfo>) {
-        let entry = &self.shader.module.entry_points[self.entry_point_index()];
-        if self.shader.module.entry_points.len() == 1
-            && self.shader.module.overrides.is_empty()
+        let entry = &self.shader.module().entry_points[self.entry_point_index()];
+        if self.shader.module().entry_points.len() == 1
+            && self.shader.module().overrides.is_empty()
             && self.constants.is_empty()
-            && !naga::back::uses_workgroup_cooperative_matrix(&self.shader.module)
+            && !naga::back::uses_workgroup_cooperative_matrix(self.shader.module())
         {
-            return (self.shader.module.clone(), Cow::Borrowed(&self.shader.info));
+            return (
+                self.shader.module().clone(),
+                Cow::Borrowed(self.shader.info()),
+            );
         }
         // Blade assigns resource bindings from the pipeline layout, and vertex
         // input locations from the vertex fetch states, later. Naga revalidates
         // bindings when compaction or overrides change a module. Give the
         // unbound ones temporary, collision-free bindings for that validation,
         // then remove only those bindings afterwards.
-        let mut input = self.shader.module.clone();
+        let mut input = self.shader.module().clone();
         let temporary_group = (0..)
             .find(|group| {
                 input.global_variables.iter().all(|(_, var)| {
@@ -222,7 +247,7 @@ impl<'a> super::ShaderFunction<'a> {
         }
         let (module, info) = naga::back::pipeline_constants::process_overrides(
             &input,
-            &self.shader.info,
+            self.shader.info(),
             Some((entry.stage, self.entry_point)),
             self.constants,
         )
@@ -504,6 +529,23 @@ pub(crate) fn validate_workgroup_matrices(
 }
 
 impl super::Shader {
+    fn naga(&self) -> &(naga::Module, naga::valid::ModuleInfo) {
+        self.naga.get_or_init(|| {
+            let module = parse(&self.source).expect("shader parsed on an earlier run");
+            let info = validate(&module, &self.source, self.caps)
+                .expect("shader validated on an earlier run");
+            (module, info)
+        })
+    }
+
+    pub(crate) fn module(&self) -> &naga::Module {
+        &self.naga().0
+    }
+
+    pub(crate) fn info(&self) -> &naga::valid::ModuleInfo {
+        &self.naga().1
+    }
+
     pub fn at<'a>(&'a self, entry_point: &'a str) -> super::ShaderFunction<'a> {
         super::ShaderFunction {
             shader: self,
@@ -529,8 +571,8 @@ impl super::Shader {
         constants: &super::PipelineConstants,
     ) -> (naga::Module, Cow<'a, naga::valid::ModuleInfo>) {
         let (module, info) = naga::back::pipeline_constants::process_overrides(
-            &self.module,
-            &self.info,
+            self.module(),
+            self.info(),
             None,
             constants,
         )
@@ -540,7 +582,7 @@ impl super::Shader {
 
     pub fn get_struct_size(&self, struct_name: &str) -> u32 {
         match self
-            .module
+            .module()
             .types
             .iter()
             .find(|&(_, ty)| ty.name.as_deref() == Some(struct_name))
@@ -790,6 +832,16 @@ impl super::Shader {
 mod tests {
     use super::validation_capabilities;
 
+    #[test]
+    fn naga_rev_matches_workspace() {
+        let manifest = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"));
+        let naga = manifest
+            .lines()
+            .find(|line| line.starts_with("naga ="))
+            .unwrap();
+        assert!(naga.contains(super::NAGA_REV), "update NAGA_REV for {naga}");
+    }
+
     const BF16_SOURCE: &str = r#"
 enable wgpu_bfloat16;
 
@@ -903,7 +955,7 @@ fn main() {
 mod entry_point_tests {
     fn shader(source: &str) -> crate::Shader {
         let module = naga::front::wgsl::parse_str(source).unwrap();
-        // Bindings are set up at pipeline creation, as in `validate_module`.
+        // Bindings are set up at pipeline creation, as in `validate`.
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all() ^ naga::valid::ValidationFlags::BINDINGS,
             naga::valid::Capabilities::all(),
@@ -911,9 +963,10 @@ mod entry_point_tests {
         .validate(&module)
         .unwrap();
         crate::Shader {
-            module,
-            info,
+            naga: (module, info).into(),
             source: source.to_owned(),
+            caps: naga::valid::Capabilities::all(),
+            key: None,
         }
     }
 
@@ -1124,9 +1177,10 @@ fn main() {
         .validate(&module)
         .unwrap();
         crate::Shader {
-            module,
-            info,
+            naga: (module, info).into(),
             source: source.to_owned(),
+            caps: naga::valid::Capabilities::all(),
+            key: None,
         }
     }
 

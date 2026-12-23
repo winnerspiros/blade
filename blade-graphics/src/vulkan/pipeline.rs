@@ -82,6 +82,29 @@ impl super::Context {
         }
     }
 
+    /// Key of a stage's SPIR-V: everything `generate_spirv` reads.
+    /// `None` when not cacheable, as debug info names temporary files.
+    fn spirv_key(
+        &self,
+        sf: crate::ShaderFunction,
+        naga_options_base: &spv::Options,
+        group_layouts: &[&crate::ShaderDataLayout],
+        vertex_fetch_states: &[crate::VertexFetchState],
+    ) -> Option<(u64, u64)> {
+        use std::fmt::Write as _;
+        let shader_key = sf.shader.key.filter(|_| self.shader_debug_path.is_none())?;
+        let mut constants = sf.constants.iter().collect::<Vec<_>>();
+        constants.sort_by(|a, b| a.0.cmp(b.0));
+        let mut hasher = crate::util::StableHasher::new();
+        let _ = write!(
+            hasher,
+            "{shader_key} {:?} {constants:?} {group_layouts:?} {vertex_fetch_states:?} {naga_options_base:?} {:?}",
+            sf.entry_point,
+            self.capabilities(),
+        );
+        Some((shader_key, hasher.finish()))
+    }
+
     fn load_shader(
         &self,
         sf: crate::ShaderFunction,
@@ -90,6 +113,56 @@ impl super::Context {
         group_infos: &mut [crate::ShaderDataInfo],
         vertex_fetch_states: &[crate::VertexFetchState],
     ) -> CompiledShader<'_> {
+        let key = self.spirv_key(sf, naga_options_base, group_layouts, vertex_fetch_states);
+        let cached = key.and_then(|(_, key)| self.spirv_cache.lock().unwrap().get(key));
+        let stage = cached.unwrap_or_else(|| {
+            let stage =
+                self.generate_spirv(sf, naga_options_base, group_layouts, vertex_fetch_states);
+            if let Some((shader_key, key)) = key {
+                let mut cache = self.spirv_cache.lock().unwrap();
+                cache.insert(shader_key, key, stage.clone());
+            }
+            stage
+        });
+        for (info, used) in group_infos.iter_mut().zip(stage.groups) {
+            info.visibility |= used.visibility;
+            for (access, used) in info.binding_access.iter_mut().zip(used.binding_access) {
+                *access |= used;
+            }
+        }
+
+        let vk_info = vk::ShaderModuleCreateInfo::default().code(&stage.spv);
+        let vk_module = unsafe {
+            self.device
+                .core
+                .create_shader_module(&vk_info, None)
+                .unwrap()
+        };
+
+        let entry_point = ffi::CString::new(sf.entry_point).unwrap();
+        let create_info = vk::PipelineShaderStageCreateInfo {
+            stage: stage.stage,
+            module: vk_module,
+            p_name: entry_point.as_ptr(),
+            ..Default::default()
+        };
+
+        CompiledShader {
+            vk_module,
+            _entry_point: entry_point,
+            create_info,
+            attribute_mappings: stage.attribute_mappings,
+            wg_size: stage.wg_size,
+        }
+    }
+
+    fn generate_spirv(
+        &self,
+        sf: crate::ShaderFunction,
+        naga_options_base: &spv::Options,
+        group_layouts: &[&crate::ShaderDataLayout],
+        vertex_fetch_states: &[crate::VertexFetchState],
+    ) -> super::spirv_cache::Stage {
         let (mut module, module_info) = sf.resolve_entry_point();
         crate::shader::validate_workgroup_matrices(&module, &module_info, &self.capabilities())
             .expect("invalid workgroup cooperative matrix pipeline");
@@ -105,9 +178,13 @@ impl super::Context {
         } else {
             naga_options_base
         };
+        let mut groups = group_layouts
+            .iter()
+            .map(|layout| layout.to_info())
+            .collect::<Vec<_>>();
         crate::Shader::fill_resource_bindings(
             &mut module,
-            group_infos,
+            &mut groups,
             stage,
             module_info.get_entry_point(0),
             group_layouts,
@@ -169,36 +246,17 @@ impl super::Context {
             std::fs::write(file_name, spv_bytes).unwrap();
         }
 
-        let vk_info = vk::ShaderModuleCreateInfo::default().code(&spv);
-
-        let vk_module = unsafe {
-            self.device
-                .core
-                .create_shader_module(&vk_info, None)
-                .unwrap()
-        };
-
-        let vk_stage = match stage {
-            naga::ShaderStage::Compute => vk::ShaderStageFlags::COMPUTE,
-            naga::ShaderStage::Vertex => vk::ShaderStageFlags::VERTEX,
-            naga::ShaderStage::Fragment => vk::ShaderStageFlags::FRAGMENT,
-            _ => panic!("Unsupported shader stage: {:?}", stage),
-        };
-
-        let entry_point = ffi::CString::new(sf.entry_point).unwrap();
-        let create_info = vk::PipelineShaderStageCreateInfo {
-            stage: vk_stage,
-            module: vk_module,
-            p_name: entry_point.as_ptr(),
-            ..Default::default()
-        };
-
-        CompiledShader {
-            vk_module,
-            _entry_point: entry_point,
-            create_info,
-            attribute_mappings,
+        super::spirv_cache::Stage {
+            spv,
+            stage: match stage {
+                naga::ShaderStage::Compute => vk::ShaderStageFlags::COMPUTE,
+                naga::ShaderStage::Vertex => vk::ShaderStageFlags::VERTEX,
+                naga::ShaderStage::Fragment => vk::ShaderStageFlags::FRAGMENT,
+                _ => panic!("Unsupported shader stage: {:?}", stage),
+            },
             wg_size,
+            attribute_mappings,
+            groups,
         }
     }
 
