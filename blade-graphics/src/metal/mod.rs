@@ -809,6 +809,11 @@ impl Context {
         Vec::new()
     }
 
+    /// No SPIR-V cache here: shaders are always parsed up front.
+    pub(crate) fn knows_shader(&self, _key: u64) -> bool {
+        false
+    }
+
     pub fn memory_stats(&self) -> crate::MemoryStats {
         use metal::MTLDevice as _;
         let device = self.device.lock().unwrap();

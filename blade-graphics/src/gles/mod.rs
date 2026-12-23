@@ -483,6 +483,11 @@ struct ExecutionContext {
 }
 
 impl Context {
+    /// No SPIR-V cache here: shaders are always parsed up front.
+    pub(crate) fn knows_shader(&self, _key: u64) -> bool {
+        false
+    }
+
     pub fn capabilities(&self) -> crate::Capabilities {
         crate::Capabilities {
             compute_binding_limits: self.limits.compute_binding_limits,

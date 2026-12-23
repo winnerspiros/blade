@@ -6,7 +6,34 @@ use codespan_reporting::{
         termcolor::{ColorChoice, StandardStream},
     },
 };
-use std::error::Error;
+use std::{error::Error, fmt};
+
+/// FNV-1a. Unlike `DefaultHasher` it is stable across Rust releases,
+/// so its keys can be saved to disk.
+pub(crate) struct StableHasher(u64);
+
+impl StableHasher {
+    pub(crate) fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    pub(crate) fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    pub(crate) fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Write for StableHasher {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.write(s.as_bytes());
+        Ok(())
+    }
+}
 
 pub fn print_err(error: &dyn Error) {
     eprint!("{}", error);

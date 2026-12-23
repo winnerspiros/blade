@@ -164,6 +164,7 @@ pub struct ContextDesc {
     pub device_id: Option<u32>,
     /// Pipeline cache from `Context::pipeline_cache_data` of an earlier run.
     /// Vulkan only; data from another driver or device is ignored.
+    /// It also carries SPIR-V, so warm launches skip WGSL compilation.
     pub pipeline_cache: Vec<u8>,
 }
 
@@ -1050,9 +1051,12 @@ pub struct AccelerationStructureSizes {
 }
 
 pub struct Shader {
-    module: naga::Module,
-    info: naga::valid::ModuleInfo,
+    /// Parsed on first use when the SPIR-V cache already holds its pipelines.
+    naga: std::sync::OnceLock<(naga::Module, naga::valid::ModuleInfo)>,
     source: String,
+    caps: naga::valid::Capabilities,
+    /// Stable hash of the source and validation inputs, for the SPIR-V cache.
+    key: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -1065,7 +1069,7 @@ pub struct ShaderFunction<'a> {
 impl ShaderFunction<'_> {
     fn entry_point_index(&self) -> usize {
         self.shader
-            .module
+            .module()
             .entry_points
             .iter()
             .position(|ep| ep.name == self.entry_point)
@@ -1102,7 +1106,7 @@ pub trait ShaderBindable: Clone + Copy + derive::HasShaderBinding {
     fn bind_to(&self, context: &mut PipelineContext, index: u32);
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ShaderDataInfo {
     visibility: ShaderVisibility,
     binding_access: Box<[StorageAccess]>,
@@ -1136,6 +1140,7 @@ pub struct VertexAttribute {
     pub format: VertexFormat,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 struct VertexAttributeMapping {
     buffer_index: usize,
     attribute_index: usize,

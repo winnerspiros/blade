@@ -20,6 +20,7 @@ pub use hardware_buffer::{HardwareBufferFormat, HardwareBufferImage, YcbcrModel,
 mod init;
 mod pipeline;
 mod resource;
+mod spirv_cache;
 mod surface;
 #[cfg(feature = "xr")]
 pub(crate) mod xr;
@@ -427,6 +428,7 @@ pub struct Context {
     timing_supported: bool,
     memory_budget: bool,
     pipeline_cache: vk::PipelineCache,
+    spirv_cache: Mutex<spirv_cache::SpirvCache>,
     inner: VulkanInstance,
     #[cfg(feature = "xr")]
     xr: Option<Mutex<xr::SessionState>>,
