@@ -147,6 +147,8 @@ struct AdapterCapabilities {
     pipeline_executable_properties: bool,
     full_screen_exclusive: bool,
     incremental_present: bool,
+    /// `VkPhysicalDevicePushDescriptorProperties::maxPushDescriptors`, 0 without `VK_KHR_push_descriptor`.
+    max_push_descriptors: u32,
     /// `VK_KHR_dynamic_rendering`, which render passes and render pipelines
     /// need. Compute-only contexts work without it (e.g. Adreno 6xx drivers
     /// that stop at Vulkan 1.1).
@@ -354,6 +356,7 @@ fn inspect_adapter(
         vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
     let mut portability_subset_properties =
         vk::PhysicalDevicePortabilitySubsetPropertiesKHR::default();
+    let mut push_descriptor_properties = vk::PhysicalDevicePushDescriptorPropertiesKHR::default();
 
     let mut driver_properties = vk::PhysicalDeviceDriverPropertiesKHR::default();
     let mut subgroup_properties = vk::PhysicalDeviceSubgroupProperties::default();
@@ -366,6 +369,9 @@ fn inspect_adapter(
         .push_next(&mut subgroup_properties)
         .push_next(&mut subgroup_control_properties)
         .push_next(&mut driver_properties);
+    if has(vk::KHR_PUSH_DESCRIPTOR_NAME) {
+        properties2_khr = properties2_khr.push_next(&mut push_descriptor_properties);
+    }
     if has(vk::KHR_ACCELERATION_STRUCTURE_NAME) {
         properties2_khr = properties2_khr.push_next(&mut acceleration_structure_properties);
     }
@@ -924,6 +930,7 @@ fn inspect_adapter(
         pipeline_executable_properties,
         full_screen_exclusive,
         incremental_present,
+        max_push_descriptors: push_descriptor_properties.max_push_descriptors,
         external_memory,
         external_memory_host,
         min_imported_host_pointer_alignment,
@@ -1344,6 +1351,9 @@ impl super::Context {
             if capabilities.max_inline_uniform_block_size > 0 {
                 device_extensions.push(vk::EXT_INLINE_UNIFORM_BLOCK_NAME);
             }
+            if capabilities.max_push_descriptors > 0 {
+                device_extensions.push(vk::KHR_PUSH_DESCRIPTOR_NAME);
+            }
             if capabilities.dynamic_rendering && capabilities.api_version < vk::API_VERSION_1_3 {
                 device_extensions.push(vk::KHR_DYNAMIC_RENDERING_NAME);
             }
@@ -1737,6 +1747,12 @@ impl super::Context {
                 }),
             buffer_device_address: capabilities.buffer_device_address,
             max_inline_uniform_block_size: capabilities.max_inline_uniform_block_size,
+            push_descriptor: (capabilities.max_push_descriptors > 0).then(|| {
+                (
+                    khr::push_descriptor::Device::new(&instance.core, &device_core),
+                    capabilities.max_push_descriptors,
+                )
+            }),
             buffer_marker: if capabilities.buffer_marker && desc.validation {
                 Some(amd::buffer_marker::Device::new(
                     &instance.core,

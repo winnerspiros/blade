@@ -184,6 +184,8 @@ struct Device {
     ray_tracing: Option<RayTracingDevice>,
     buffer_device_address: bool,
     max_inline_uniform_block_size: u32,
+    /// `VK_KHR_push_descriptor` with its `maxPushDescriptors`.
+    push_descriptor: Option<(khr::push_descriptor::Device, u32)>,
     buffer_marker: Option<ash::amd::buffer_marker::Device>,
     shader_info: Option<ash::amd::shader_info::Device>,
     pipeline_executable_properties: Option<ash::khr::pipeline_executable_properties::Device>,
@@ -496,6 +498,8 @@ struct DescriptorSetLayout {
     /// Bitmask: bit N is set if binding N uses inline uniform blocks.
     /// Clear bits use uniform buffer objects via the scratch buffer.
     inline_uniform_mask: u64,
+    /// Pushed into the command buffer instead of allocated from a pool.
+    push: bool,
 }
 
 impl DescriptorSetLayout {

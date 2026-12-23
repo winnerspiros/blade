@@ -198,14 +198,18 @@ impl super::Context {
         &self,
         layout: &crate::ShaderDataLayout,
         info: &crate::ShaderDataInfo,
-    ) -> super::DescriptorSetLayout {
+        push_allowed: bool,
+    ) -> (
+        super::DescriptorSetLayout,
+        Vec<vk::DescriptorUpdateTemplateEntry>,
+    ) {
         assert!(layout.bindings.len() <= crate::limits::RESOURCES_IN_GROUP as usize);
         let unique_id = self
             .next_descriptor_layout_id
             .fetch_add(1, atomic::Ordering::Relaxed);
         if info.visibility.is_empty() {
             // we need to have a valid `VkDescriptorSetLayout` regardless
-            return super::DescriptorSetLayout {
+            let dsl = super::DescriptorSetLayout {
                 raw: unsafe {
                     self.device
                         .core
@@ -215,6 +219,7 @@ impl super::Context {
                 unique_id,
                 ..Default::default()
             };
+            return (dsl, Vec::new());
         }
 
         let stage_flags = map_shader_visibility(info.visibility);
@@ -332,9 +337,24 @@ impl super::Context {
             update_offset += descriptor_size * descriptor_count as usize;
         }
 
+        // Push descriptors skip set allocation and update; they exclude inline uniform blocks.
+        let push = push_allowed
+            && inline_uniform_mask == 0
+            && self
+                .device
+                .push_descriptor
+                .as_ref()
+                .is_some_and(|&(_, max)| {
+                    vk_bindings.iter().map(|b| b.descriptor_count).sum::<u32>() <= max
+                });
         let mut binding_flags_info =
             vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&binding_flags);
         let set_layout_info = vk::DescriptorSetLayoutCreateInfo::default()
+            .flags(if push {
+                vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR
+            } else {
+                vk::DescriptorSetLayoutCreateFlags::empty()
+            })
             .bindings(&vk_bindings)
             .push_next(&mut binding_flags_info);
         let raw = unsafe {
@@ -344,21 +364,10 @@ impl super::Context {
                 .unwrap()
         };
 
-        let template_create_info = vk::DescriptorUpdateTemplateCreateInfo::default()
-            .descriptor_update_entries(&template_entries)
-            .template_type(vk::DescriptorUpdateTemplateTypeKHR::DESCRIPTOR_SET)
-            .descriptor_set_layout(raw);
-        let update_template = unsafe {
-            self.device
-                .core
-                .create_descriptor_update_template(&template_create_info, None)
-                .unwrap()
-        };
-
-        super::DescriptorSetLayout {
+        let dsl = super::DescriptorSetLayout {
             raw,
             unique_id,
-            update_template,
+            update_template: vk::DescriptorUpdateTemplate::null(),
             template_size: update_offset as u32,
             template_offsets: template_offsets.into_boxed_slice(),
             array_counts: layout
@@ -373,20 +382,29 @@ impl super::Context {
                 .collect(),
             descriptor_counts,
             inline_uniform_mask,
-        }
+            push,
+        };
+        (dsl, template_entries)
     }
 
     fn create_pipeline_layout(
         &self,
         group_layouts: &[&crate::ShaderDataLayout],
         group_infos: &[crate::ShaderDataInfo],
+        bind_point: vk::PipelineBindPoint,
     ) -> super::PipelineLayout {
         let mut descriptor_set_layouts = Vec::with_capacity(group_layouts.len());
         let mut vk_set_layouts = Vec::with_capacity(group_layouts.len());
+        let mut template_entries = Vec::with_capacity(group_layouts.len());
         for (&layout, info) in group_layouts.iter().zip(group_infos) {
-            let dsl = self.create_descriptor_set_layout(layout, info);
+            // A pipeline layout may hold only one push descriptor set.
+            let push_allowed = !descriptor_set_layouts
+                .iter()
+                .any(|dsl: &super::DescriptorSetLayout| dsl.push);
+            let (dsl, entries) = self.create_descriptor_set_layout(layout, info, push_allowed);
             vk_set_layouts.push(dsl.raw);
             descriptor_set_layouts.push(dsl);
+            template_entries.push(entries);
         }
 
         let vk_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&vk_set_layouts);
@@ -396,6 +414,34 @@ impl super::Context {
                 .create_pipeline_layout(&vk_info, None)
                 .unwrap()
         };
+        // Push templates name the pipeline layout, so all templates are created after it.
+        for (set, (dsl, entries)) in descriptor_set_layouts
+            .iter_mut()
+            .zip(template_entries)
+            .enumerate()
+        {
+            if entries.is_empty() {
+                continue;
+            }
+            let template_create_info = vk::DescriptorUpdateTemplateCreateInfo::default()
+                .descriptor_update_entries(&entries)
+                .descriptor_set_layout(dsl.raw);
+            let template_create_info = if dsl.push {
+                template_create_info
+                    .template_type(vk::DescriptorUpdateTemplateType::PUSH_DESCRIPTORS_KHR)
+                    .pipeline_bind_point(bind_point)
+                    .pipeline_layout(raw)
+                    .set(set as u32)
+            } else {
+                template_create_info.template_type(vk::DescriptorUpdateTemplateType::DESCRIPTOR_SET)
+            };
+            dsl.update_template = unsafe {
+                self.device
+                    .core
+                    .create_descriptor_update_template(&template_create_info, None)
+                    .unwrap()
+            };
+        }
 
         super::PipelineLayout {
             raw,
@@ -447,7 +493,11 @@ impl crate::traits::ShaderDevice for super::Context {
             &[],
         );
 
-        let layout = self.create_pipeline_layout(desc.data_layouts, &group_infos);
+        let layout = self.create_pipeline_layout(
+            desc.data_layouts,
+            &group_infos,
+            vk::PipelineBindPoint::COMPUTE,
+        );
 
         let mut stage = cs.create_info;
         let mut required_subgroup_size =
@@ -593,7 +643,11 @@ impl crate::traits::ShaderDevice for super::Context {
         }
         let stages = &stages[..stage_count]; // 'dynamic' stack allocated array
 
-        let layout = self.create_pipeline_layout(desc.data_layouts, &group_infos);
+        let layout = self.create_pipeline_layout(
+            desc.data_layouts,
+            &group_infos,
+            vk::PipelineBindPoint::GRAPHICS,
+        );
 
         let vertex_buffers = desc
             .vertex_fetches
