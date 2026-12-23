@@ -686,7 +686,7 @@ impl super::CommandEncoder {
             self.device
                 .core
                 .cmd_set_scissor(cmd_buf.raw, 0, &[render_area]);
-            match self
+            match *self
                 .device
                 .dynamic_rendering
                 .as_ref()
@@ -696,7 +696,7 @@ impl super::CommandEncoder {
                     .device
                     .core
                     .cmd_begin_rendering(cmd_buf.raw, &rendering_info),
-                super::Promoted::Extension(e) => {
+                super::Promoted::Extension(ref e) => {
                     e.cmd_begin_rendering(cmd_buf.raw, &rendering_info)
                 }
             }
@@ -1226,11 +1226,11 @@ impl<'a> super::RenderCommandEncoder<'a> {
 
 impl Drop for super::RenderCommandEncoder<'_> {
     fn drop(&mut self) {
-        match self.device.dynamic_rendering.as_ref().unwrap() {
+        match *self.device.dynamic_rendering.as_ref().unwrap() {
             super::Promoted::Core => unsafe {
                 self.device.core.cmd_end_rendering(self.cmd_buf.raw)
             },
-            super::Promoted::Extension(e) => unsafe { e.cmd_end_rendering(self.cmd_buf.raw) },
+            super::Promoted::Extension(ref e) => unsafe { e.cmd_end_rendering(self.cmd_buf.raw) },
         }
         end_pass(self.device, self.cmd_buf.raw);
     }

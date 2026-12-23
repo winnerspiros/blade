@@ -3,27 +3,66 @@ name: djsugar
 on:
   push:
     branches: ["djsugar"]
+  pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  graphics:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal -c rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+
+  clippy:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, targets: x86_64-unknown-linux-gnu aarch64-linux-android }
+          - { os: ubuntu-latest, targets: x86_64-unknown-linux-gnu aarch64-linux-android armv7-linux-androideabi }
           - { os: windows-latest, targets: x86_64-pc-windows-msvc }
           # Mac runners are scarce: macOS and iOS share one.
           - { os: macos-latest, targets: aarch64-apple-darwin aarch64-apple-ios }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - shell: bash
         run: |
           rustup toolchain install stable --profile minimal -c clippy
           rustup default stable
+          for t in ${{ matrix.targets }}; do rustup target add $t; done
+      - uses: Swatinem/rust-cache@v2
+      - shell: bash
+        run: |
           for t in ${{ matrix.targets }}; do
-            rustup target add $t
             cargo clippy -p blade-graphics --target $t --no-default-features -- -D warnings
             cargo clippy -p blade-graphics --target $t -- -D warnings
           done
+
+  # Tests, docs, example builds, and the Vulkan backend brought up for real on Lavapipe.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Lavapipe
+        run: sudo apt-get update && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
+      - run: cargo test -p blade-graphics
+      - run: cargo doc -p blade-graphics --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo build --example info --example bunnymark
+      - name: Vulkan on Lavapipe
+        run: |
+          cargo run --example info
+          cargo test --test gpu_examples -- --ignored --nocapture --test-threads=1
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
