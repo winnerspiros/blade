@@ -798,6 +798,14 @@ impl Context {
         self.device.lock().unwrap().clone()
     }
 
+    /// Metal returns freed memory to the system itself.
+    pub fn trim_memory(&self) {}
+
+    /// Metal keeps compiled pipelines in its own system cache.
+    pub fn pipeline_cache_data(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
     pub fn memory_stats(&self) -> crate::MemoryStats {
         use metal::MTLDevice as _;
         let device = self.device.lock().unwrap();

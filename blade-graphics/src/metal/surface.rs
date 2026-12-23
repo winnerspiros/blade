@@ -20,13 +20,26 @@ impl super::Surface {
     }
 
     pub fn acquire_frame(&self) -> super::Frame {
+        self.try_acquire_frame(!0).unwrap().frame
+    }
+
+    /// The next drawable, or a timeout when the layer has none within its own wait of a second;
+    /// the timeout asked for is that of the layer.
+    pub fn try_acquire_frame(
+        &self,
+        _timeout_ns: u64,
+    ) -> Result<crate::Acquired, crate::SurfaceError> {
         use objc2_quartz_core::CAMetalDrawable as _;
         let (drawable, texture) = objc2::rc::autoreleasepool(|_| unsafe {
-            let drawable = self.render_layer.nextDrawable().unwrap();
+            let drawable = self.render_layer.nextDrawable()?;
             let texture = drawable.texture();
-            (Retained::cast_unchecked(drawable), texture)
-        });
-        super::Frame { drawable, texture }
+            Some((Retained::cast_unchecked(drawable), texture))
+        })
+        .ok_or(crate::SurfaceError::Timeout)?;
+        Ok(crate::Acquired {
+            frame: super::Frame { drawable, texture },
+            suboptimal: false,
+        })
     }
 }
 
