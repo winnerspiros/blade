@@ -594,6 +594,24 @@ impl super::Shader {
             for (group_index, (&layout, info)) in
                 group_layouts.iter().zip(sd_infos.iter_mut()).enumerate()
             {
+                let ycbcr = var_name.strip_suffix("_sampler");
+                if let Some((binding_index, _)) =
+                    layout
+                        .bindings
+                        .iter()
+                        .enumerate()
+                        .find(|&(_, &(name, binding))| {
+                            Some(name) == ycbcr
+                                && matches!(binding, crate::ShaderBinding::YcbcrTexture { .. })
+                        })
+                {
+                    // The sampler shares its texture's binding; the backend combines the two.
+                    var.binding = Some(naga::ResourceBinding {
+                        group: group_index as u32,
+                        binding: binding_index as u32,
+                    });
+                    break;
+                }
                 if let Some((binding_index, &(_, proto_binding))) = layout
                     .bindings
                     .iter()
@@ -650,6 +668,13 @@ impl super::Shader {
                             };
                             (proto, var_access)
                         }
+                    };
+                    let expected_proto = match (proto_binding, expected_proto) {
+                        (
+                            crate::ShaderBinding::YcbcrTexture { .. },
+                            crate::ShaderBinding::Texture,
+                        ) => proto_binding,
+                        _ => expected_proto,
                     };
                     assert_eq!(
                         proto_binding, expected_proto,

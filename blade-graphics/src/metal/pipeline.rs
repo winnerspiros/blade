@@ -166,7 +166,8 @@ fn make_pipeline_layout(
                     num_buffers += 1;
                     num_buffers - 1
                 }
-                crate::ShaderBinding::AccelerationStructureArray { .. } => unimplemented!(),
+                crate::ShaderBinding::AccelerationStructureArray { .. }
+                | crate::ShaderBinding::YcbcrTexture { .. } => unimplemented!(),
                 crate::ShaderBinding::AccelerationStructure => {
                     num_buffers += 1;
                     num_buffers - 1
@@ -299,7 +300,8 @@ impl super::Context {
                         buffer: Some(slot as _),
                         ..Default::default()
                     },
-                    crate::ShaderBinding::AccelerationStructureArray { .. } => todo!(),
+                    crate::ShaderBinding::AccelerationStructureArray { .. }
+                    | crate::ShaderBinding::YcbcrTexture { .. } => todo!(),
                 };
                 naga_resources.resources.insert(res_binding, bind_target);
             }

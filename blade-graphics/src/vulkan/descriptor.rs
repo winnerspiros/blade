@@ -15,6 +15,7 @@ pub(super) struct DescriptorCounts {
     pub inline_uniform_bindings: u32,
     pub uniform_buffers: u32,
     pub acceleration_structures: u32,
+    pub combined_image_samplers: u32,
 }
 
 impl DescriptorCounts {
@@ -32,6 +33,8 @@ impl DescriptorCounts {
             vk::DescriptorType::ACCELERATION_STRUCTURE_KHR => {
                 self.acceleration_structures += count;
             }
+            // A multi-planar Y'CbCr image may take a descriptor a plane.
+            vk::DescriptorType::COMBINED_IMAGE_SAMPLER => self.combined_image_samplers += 3 * count,
             _ => unreachable!("unsupported descriptor type {ty:?}"),
         }
     }
@@ -75,6 +78,10 @@ impl super::Device {
             (
                 vk::DescriptorType::ACCELERATION_STRUCTURE_KHR,
                 per_set.acceleration_structures,
+            ),
+            (
+                vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                per_set.combined_image_samplers,
             ),
         ]
         .into_iter()
