@@ -211,6 +211,8 @@ struct MemoryManager {
     allocator: gpu_alloc::GpuAllocator<vk::DeviceMemory>,
     slab: slab::Slab<(gpu_alloc::MemoryBlock<vk::DeviceMemory>, String)>,
     valid_ash_memory_types: u32,
+    /// Bytes of the blocks handed out, for `memory_stats` without `VK_EXT_memory_budget`.
+    handed_out: u64,
 }
 
 struct Queue {

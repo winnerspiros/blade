@@ -29,6 +29,13 @@ impl super::CrashHandler {
 
 impl super::TimingState {
     fn resolve(&self, device: &ash::Device) -> crate::Timing<'_> {
+        // Nothing submitted yet: no timestamps to wait for.
+        let Some(calibration) = self.calibration else {
+            return crate::Timing {
+                passes: Vec::new(),
+                done: web_time::Instant::now(),
+            };
+        };
         let n = self.submitted_count;
         let mut timestamps = [0u64; super::QUERY_POOL_SIZE];
         unsafe {
@@ -41,10 +48,7 @@ impl super::TimingState {
                 )
                 .unwrap_or_else(|error| panic!("Unable to resolve GPU timestamps: {error}"));
         }
-        let calibration = self
-            .calibration
-            .expect("no last submission")
-            .anchored(timestamps[0]);
+        let calibration = calibration.anchored(timestamps[0]);
         crate::Timing {
             passes: self
                 .pass_names

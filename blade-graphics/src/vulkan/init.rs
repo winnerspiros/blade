@@ -1892,6 +1892,7 @@ impl super::Context {
                 allocator: gpu_alloc::GpuAllocator::new(config, properties),
                 slab: slab::Slab::new(),
                 valid_ash_memory_types,
+                handed_out: 0,
             }
         };
 
@@ -2139,42 +2140,44 @@ impl super::Context {
     }
 
     pub fn memory_stats(&self) -> crate::MemoryStats {
-        if !self.memory_budget {
-            return crate::MemoryStats::default();
+        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceMemoryProperties2::default();
+        if self.memory_budget {
+            properties = properties.push_next(&mut budget);
         }
-
-        let mut budget_properties = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
-        let mut mem_properties2 =
-            vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget_properties);
-
         unsafe {
             self.inner
                 .instance
                 .get_physical_device_properties2
-                .get_physical_device_memory_properties2(self.physical_device, &mut mem_properties2);
+                .get_physical_device_memory_properties2(self.physical_device, &mut properties);
         }
-
-        // Copy what we need before accessing budget_properties
-        let heap_count = mem_properties2.memory_properties.memory_heap_count as usize;
-        let heap_flags: Vec<_> = mem_properties2.memory_properties.memory_heaps[..heap_count]
-            .iter()
-            .map(|h| h.flags)
-            .collect();
-        // Now mem_properties2 borrow is released, we can access budget_properties
-        let _ = mem_properties2;
-
-        let mut total_budget = 0u64;
-        let mut total_usage = 0u64;
-        for (i, flags) in heap_flags.iter().enumerate() {
-            if flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) {
-                total_budget += budget_properties.heap_budget[i];
-                total_usage += budget_properties.heap_usage[i];
-            }
-        }
-
+        let heaps = properties
+            .memory_properties
+            .memory_heaps_as_slice()
+            .to_vec();
+        let local = |values: &[u64]| -> u64 {
+            heaps
+                .iter()
+                .zip(values)
+                .filter(|(heap, _)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+                .map(|(_, &value)| value)
+                .sum()
+        };
+        // Without the extension, or when the driver reports zeros, the heap sizes
+        // and the allocator's own count stand in.
+        let sizes: Vec<u64> = heaps.iter().map(|heap| heap.size).collect();
+        let (heap_budget, heap_usage) = (local(&budget.heap_budget), local(&budget.heap_usage));
         crate::MemoryStats {
-            budget: total_budget,
-            usage: total_usage,
+            budget: if heap_budget != 0 {
+                heap_budget
+            } else {
+                local(&sizes)
+            },
+            usage: if heap_usage != 0 {
+                heap_usage
+            } else {
+                self.memory.lock().unwrap().handed_out
+            },
         }
     }
 }

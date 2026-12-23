@@ -261,6 +261,7 @@ impl super::Context {
                     .as_ptr()
             },
         };
+        manager.handed_out += block.size();
         Allocation {
             memory: *block.memory(),
             offset: block.offset(),
@@ -273,6 +274,7 @@ impl super::Context {
     fn free_memory(&self, handle: usize) {
         let mut manager = self.memory.lock().unwrap();
         let (block, _name) = manager.slab.remove(handle);
+        manager.handed_out -= block.size();
         unsafe {
             manager
                 .allocator

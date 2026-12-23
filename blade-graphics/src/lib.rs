@@ -253,11 +253,11 @@ impl std::error::Error for DeviceError {}
 /// GPU memory usage statistics.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MemoryStats {
-    /// Total memory budget across all device-local heaps (bytes).
-    /// Zero if the backend doesn't support memory budget queries.
+    /// Total memory budget across all device-local heaps (bytes); Vulkan without
+    /// `VK_EXT_memory_budget` gives their size. Zero if the backend can't tell.
     pub budget: u64,
-    /// Current memory usage across all device-local heaps (bytes).
-    /// Zero if the backend doesn't support memory budget queries.
+    /// Current memory usage across all device-local heaps (bytes); Vulkan without
+    /// `VK_EXT_memory_budget` counts what Blade allocated. Zero if the backend can't tell.
     pub usage: u64,
 }
 
