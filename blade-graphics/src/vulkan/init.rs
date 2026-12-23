@@ -2159,7 +2159,7 @@ impl super::Context {
             heaps
                 .iter()
                 .zip(values)
-                .filter(|(heap, _)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
+                .filter(|&(heap, _)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
                 .map(|(_, &value)| value)
                 .sum()
         };
