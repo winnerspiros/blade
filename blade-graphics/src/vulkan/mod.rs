@@ -196,6 +196,7 @@ struct Device {
     full_screen_exclusive: Option<ash::ext::full_screen_exclusive::Device>,
     /// `VK_KHR_incremental_present` is enabled.
     incremental_present: bool,
+    present_wait: Option<khr::present_wait::Device>,
     /// `VK_KHR_unified_image_layouts`: GENERAL costs nothing, so no layout is tracked.
     unified_image_layouts: bool,
     #[cfg(target_os = "windows")]
@@ -259,6 +260,12 @@ pub struct Surface {
     next_semaphore: vk::Semaphore,
     swapchain: Swapchain,
     full_screen_exclusive: bool,
+    /// Set while the configuration asks for present ids and the device has them.
+    present_wait: Option<khr::present_wait::Device>,
+    max_frame_latency: u32,
+    next_present_id: u64,
+    /// Ids below this belong to an earlier swapchain, which can't be waited on.
+    first_present_id: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -268,6 +275,7 @@ enum Presentation {
         image_index: u32,
         acquire_semaphore: vk::Semaphore,
         present_semaphore: vk::Semaphore,
+        present_id: u64,
     },
     #[cfg(feature = "xr")]
     Xr {
@@ -282,6 +290,8 @@ enum Presentation {
 pub struct Frame {
     swapchain: Swapchain,
     image_index: Option<u32>,
+    /// 0 when presents are not numbered.
+    present_id: u64,
     internal: InternalFrame,
     #[cfg(feature = "xr")]
     xr_swapchain: usize,
@@ -871,6 +881,7 @@ impl crate::traits::CommandDevice for Context {
                     swapchain,
                     image_index,
                     present_semaphore,
+                    present_id,
                     ..
                 } => {
                     let khr_swapchain = self.device.swapchain.as_ref().unwrap();
@@ -886,6 +897,11 @@ impl crate::traits::CommandDevice for Context {
                     let mut present_regions = vk::PresentRegionsKHR::default().regions(&regions);
                     if !encoder.present_damage.is_empty() {
                         present_info = present_info.push_next(&mut present_regions);
+                    }
+                    let present_ids = [present_id];
+                    let mut present_id_info = vk::PresentIdKHR::default().present_ids(&present_ids);
+                    if present_id != 0 {
+                        present_info = present_info.push_next(&mut present_id_info);
                     }
                     // A gone or changed window shows at the next acquire, as a value.
                     match unsafe { khr_swapchain.queue_present(queue.raw, &present_info) } {

@@ -1693,6 +1693,10 @@ pub struct SurfaceConfig {
     /// Swapchain images to ask for; 0 keeps the backend's choice.
     /// Two images give one frame of latency. Vulkan only.
     pub frame_count: u32,
+    /// Most presented frames still waiting for the screen when a new one is
+    /// acquired; 0 leaves it to the swapchain. With present wait unsupported,
+    /// a `frame_count` of 0 becomes one image more than this. Vulkan only.
+    pub max_frame_latency: u32,
     /// Draw in the display's native orientation, so the compositor needn't turn
     /// frames: see `SurfaceInfo::transform`. Reconfigure when an acquire reports
     /// `suboptimal`, as it does after the display turns. Vulkan only.

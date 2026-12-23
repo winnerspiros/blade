@@ -149,6 +149,8 @@ struct AdapterCapabilities {
     incremental_present: bool,
     /// `VkPhysicalDevicePushDescriptorProperties::maxPushDescriptors`, 0 without `VK_KHR_push_descriptor`.
     max_push_descriptors: u32,
+    /// `VK_KHR_present_id` and `VK_KHR_present_wait`, both enabled.
+    present_wait: bool,
     /// `VK_KHR_dynamic_rendering`, which render passes and render pipelines
     /// need. Compute-only contexts work without it (e.g. Adreno 6xx drivers
     /// that stop at Vulkan 1.1).
@@ -476,6 +478,11 @@ fn inspect_adapter(
     let mut pipeline_executable_features =
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default();
     let mut ycbcr_features = vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default();
+    let present_wait_extensions = desc.presentation
+        && supported_extensions.contains(&vk::KHR_PRESENT_ID_NAME)
+        && supported_extensions.contains(&vk::KHR_PRESENT_WAIT_NAME);
+    let mut present_id_features = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+    let mut present_wait_features = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
     let mut features2_khr = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut inline_uniform_block_features)
         .push_next(&mut timeline_semaphore_features)
@@ -507,6 +514,11 @@ fn inspect_adapter(
     }
     if global_priority_extension {
         features2_khr = features2_khr.push_next(&mut global_priority_query_features);
+    }
+    if present_wait_extensions {
+        features2_khr = features2_khr
+            .push_next(&mut present_id_features)
+            .push_next(&mut present_wait_features);
     }
     if supported_extensions.contains(&vk::KHR_PIPELINE_EXECUTABLE_PROPERTIES_NAME) {
         features2_khr = features2_khr.push_next(&mut pipeline_executable_features);
@@ -893,6 +905,10 @@ fn inspect_adapter(
     // Without it, swapchain images stay in attachment layouts to keep framebuffer compression.
     log::info!("Unified image layouts: {unified_image_layouts}");
     let incremental_present = supported_extensions.contains(&vk::KHR_INCREMENTAL_PRESENT_NAME);
+    let present_wait = present_wait_extensions
+        && present_id_features.present_id == vk::TRUE
+        && present_wait_features.present_wait == vk::TRUE;
+    log::info!("Present wait: {present_wait}");
     let memory_budget = supported_extensions.contains(&vk::EXT_MEMORY_BUDGET_NAME);
     let hardware_buffer =
         hardware_buffer_extensions && ycbcr_features.sampler_ycbcr_conversion == vk::TRUE;
@@ -947,6 +963,7 @@ fn inspect_adapter(
         full_screen_exclusive,
         incremental_present,
         max_push_descriptors: push_descriptor_properties.max_push_descriptors,
+        present_wait,
         external_memory,
         external_memory_host,
         min_imported_host_pointer_alignment,
@@ -1379,6 +1396,10 @@ impl super::Context {
                 if capabilities.incremental_present {
                     device_extensions.push(vk::KHR_INCREMENTAL_PRESENT_NAME);
                 }
+                if capabilities.present_wait {
+                    device_extensions.push(vk::KHR_PRESENT_ID_NAME);
+                    device_extensions.push(vk::KHR_PRESENT_WAIT_NAME);
+                }
             }
             if capabilities.layered {
                 log::info!("Enabling Vulkan Portability");
@@ -1658,6 +1679,16 @@ impl super::Context {
                     device_create_info.push_next(&mut khr_pipeline_executable_properties);
             }
 
+            let mut present_id_features =
+                vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+            let mut present_wait_features =
+                vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+            if desc.presentation && capabilities.present_wait {
+                device_create_info = device_create_info
+                    .push_next(&mut present_id_features)
+                    .push_next(&mut present_wait_features);
+            }
+
             // TODO: Replace with ash typed struct once available.
             let mut khr_unified_image_layouts;
             if capabilities.unified_image_layouts {
@@ -1806,6 +1837,11 @@ impl super::Context {
                 None
             },
             incremental_present: desc.presentation && capabilities.incremental_present,
+            present_wait: if desc.presentation && capabilities.present_wait {
+                Some(khr::present_wait::Device::new(&instance.core, &device_core))
+            } else {
+                None
+            },
             unified_image_layouts: capabilities.unified_image_layouts,
             full_screen_exclusive: if desc.presentation && capabilities.full_screen_exclusive {
                 Some(ext::full_screen_exclusive::Device::new(

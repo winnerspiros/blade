@@ -553,6 +553,7 @@ impl Engine {
             transparent: false,
             allow_exclusive_full_screen: true,
             frame_count: 0,
+            max_frame_latency: 0,
             pre_rotate: false,
         }
     }
