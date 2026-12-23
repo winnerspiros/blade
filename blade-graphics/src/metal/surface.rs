@@ -7,6 +7,7 @@ const SURFACE_INFO: crate::SurfaceInfo = crate::SurfaceInfo {
     format: crate::TextureFormat::Rgba8Unorm,
     alpha: crate::AlphaMode::Ignored,
     usage: crate::TextureUsage::TARGET,
+    transform: crate::SurfaceTransform::Identity,
 };
 
 impl super::Surface {
@@ -130,6 +131,7 @@ impl super::Context {
         surface.info = crate::SurfaceInfo {
             format,
             usage: config.usage,
+            transform: crate::SurfaceTransform::Identity,
             alpha: if config.transparent {
                 crate::AlphaMode::PostMultiplied
             } else {

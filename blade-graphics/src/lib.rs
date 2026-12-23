@@ -1683,6 +1683,38 @@ pub struct SurfaceConfig {
     /// Number presented frames so `Surface::wait_for_present` can hold the
     /// next one back until the last reached the screen. Vulkan only.
     pub present_wait: bool,
+    /// Draw in the display's native orientation, so the compositor needn't turn
+    /// frames: see `SurfaceInfo::transform`. Reconfigure when an acquire reports
+    /// `suboptimal`, as it does after the display turns. Vulkan only.
+    pub pre_rotate: bool,
+}
+
+/// How far frames are turned clockwise on their way to the display.
+#[derive(Clone, Copy, Debug, Default, Hash, Eq, PartialEq)]
+pub enum SurfaceTransform {
+    #[default]
+    Identity,
+    Rotate90,
+    Rotate180,
+    Rotate270,
+}
+
+impl SurfaceTransform {
+    /// Whether frames are the configured size with width and height swapped.
+    pub fn swaps_axes(self) -> bool {
+        matches!(self, Self::Rotate90 | Self::Rotate270)
+    }
+
+    /// The column-major 2x2 matrix that turns a clip-space position drawn for
+    /// the configured size into its place on the frame.
+    pub fn clip_matrix(self) -> [f32; 4] {
+        match self {
+            Self::Identity => [1.0, 0.0, 0.0, 1.0],
+            Self::Rotate90 => [0.0, 1.0, -1.0, 0.0],
+            Self::Rotate180 => [-1.0, 0.0, 0.0, -1.0],
+            Self::Rotate270 => [0.0, -1.0, 1.0, 0.0],
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default, Hash, Eq, PartialEq)]
@@ -1699,6 +1731,8 @@ pub struct SurfaceInfo {
     pub alpha: AlphaMode,
     /// What the frames can be used for: the configured usage, less what the surface can't give.
     pub usage: TextureUsage,
+    /// What drawing has to apply itself: not `Identity` only with `SurfaceConfig::pre_rotate`.
+    pub transform: SurfaceTransform,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

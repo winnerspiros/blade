@@ -830,6 +830,7 @@ impl super::Context {
                 format,
                 alpha,
                 usage: crate::TextureUsage::TARGET,
+                transform: crate::SurfaceTransform::Identity,
             },
             swap_interval,
         });
@@ -962,6 +963,7 @@ impl super::Context {
                 format,
                 alpha,
                 usage: crate::TextureUsage::TARGET,
+                transform: crate::SurfaceTransform::Identity,
             },
             swap_interval,
         };

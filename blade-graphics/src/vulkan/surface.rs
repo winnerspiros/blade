@@ -7,6 +7,7 @@ impl super::Surface {
             format: self.swapchain.format,
             alpha: self.swapchain.alpha,
             usage: self.swapchain.usage,
+            transform: self.swapchain.transform,
         }
     }
 
@@ -105,6 +106,20 @@ impl super::Surface {
     }
 }
 
+/// The display's turn when it is one drawing can take on, else none.
+fn map_transform(
+    current: vk::SurfaceTransformFlagsKHR,
+) -> (crate::SurfaceTransform, vk::SurfaceTransformFlagsKHR) {
+    use crate::SurfaceTransform as St;
+    use vk::SurfaceTransformFlagsKHR as Vk;
+    match current {
+        Vk::ROTATE_90 => (St::Rotate90, current),
+        Vk::ROTATE_180 => (St::Rotate180, current),
+        Vk::ROTATE_270 => (St::Rotate270, current),
+        _ => (St::Identity, Vk::IDENTITY),
+    }
+}
+
 fn map_surface_error(result: vk::Result) -> crate::SurfaceError {
     match result {
         vk::Result::TIMEOUT | vk::Result::NOT_READY => crate::SurfaceError::Timeout,
@@ -176,6 +191,7 @@ impl super::Context {
                 usage: crate::TextureUsage::empty(),
                 target_size: [0; 2],
                 attachment_resident: false,
+                transform: crate::SurfaceTransform::Identity,
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
             present_wait: None,
@@ -291,15 +307,35 @@ impl super::Context {
             Ok(capabilities) => capabilities,
             Err(error) => return fail(surface, map_surface_error(error)),
         };
-        if config.size.width < capabilities.min_image_extent.width
-            || config.size.width > capabilities.max_image_extent.width
-            || config.size.height < capabilities.min_image_extent.height
-            || config.size.height > capabilities.max_image_extent.height
+        let (transform, pre_transform) = if config.pre_rotate {
+            map_transform(capabilities.current_transform)
+        } else {
+            (
+                crate::SurfaceTransform::Identity,
+                vk::SurfaceTransformFlagsKHR::IDENTITY,
+            )
+        };
+        // Extents are in the display's native orientation.
+        let size = if transform.swaps_axes() {
+            vk::Extent2D {
+                width: config.size.height,
+                height: config.size.width,
+            }
+        } else {
+            vk::Extent2D {
+                width: config.size.width,
+                height: config.size.height,
+            }
+        };
+        if size.width < capabilities.min_image_extent.width
+            || size.width > capabilities.max_image_extent.width
+            || size.height < capabilities.min_image_extent.height
+            || size.height > capabilities.max_image_extent.height
         {
             log::warn!(
                 "Requested size {}x{} is outside of surface capabilities",
-                config.size.width,
-                config.size.height
+                size.width,
+                size.height
             );
         }
 
@@ -488,13 +524,10 @@ impl super::Context {
             min_image_count: effective_frame_count,
             image_format: surface_format.format,
             image_color_space: surface_format.color_space,
-            image_extent: vk::Extent2D {
-                width: config.size.width,
-                height: config.size.height,
-            },
+            image_extent: size,
             image_array_layers: 1,
             image_usage: vk_usage,
-            pre_transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
+            pre_transform,
             composite_alpha,
             present_mode,
             old_swapchain: surface.swapchain.raw,
@@ -550,7 +583,7 @@ impl super::Context {
                 return Err(map_surface_error(error));
             }
         };
-        let target_size = [config.size.width as u16, config.size.height as u16];
+        let target_size = [size.width as u16, size.height as u16];
         let subresource_range = vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
             base_mip_level: 0,
@@ -608,6 +641,7 @@ impl super::Context {
             // Copies move it in and out of transfer layouts; shader access would need GENERAL.
             attachment_resident: !self.device.unified_image_layouts
                 && (crate::TextureUsage::TARGET | crate::TextureUsage::COPY).contains(usage),
+            transform,
         };
         Ok(())
     }

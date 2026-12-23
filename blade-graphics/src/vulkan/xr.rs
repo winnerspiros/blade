@@ -237,6 +237,7 @@ impl crate::xr::Surface {
             format: self.swapchain.format,
             alpha: self.swapchain.alpha,
             usage: self.swapchain.usage,
+            transform: crate::SurfaceTransform::Identity,
         }
     }
 
@@ -555,6 +556,7 @@ impl super::Context {
                     usage: config.usage,
                     target_size: [config.size.width as u16, config.size.height as u16],
                     attachment_resident: false,
+                    transform: crate::SurfaceTransform::Identity,
                 },
                 view_count: config.view_count.max(1),
             }
@@ -695,6 +697,7 @@ impl super::Context {
             usage: config.usage,
             target_size,
             attachment_resident: false,
+            transform: crate::SurfaceTransform::Identity,
         };
         surface.view_count = config.view_count.max(1);
     }

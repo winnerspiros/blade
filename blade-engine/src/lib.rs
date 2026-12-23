@@ -554,6 +554,7 @@ impl Engine {
             allow_exclusive_full_screen: true,
             frame_count: 0,
             present_wait: false,
+            pre_rotate: false,
         }
     }
 

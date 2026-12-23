@@ -241,6 +241,7 @@ struct Swapchain {
     usage: crate::TextureUsage,
     target_size: [u16; 2],
     attachment_resident: bool,
+    transform: crate::SurfaceTransform,
 }
 
 pub struct Surface {
