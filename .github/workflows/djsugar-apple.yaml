@@ -1,0 +1,31 @@
+name: djsugar-apple
+
+# Mac runners are scarce, so only Metal changes or a manual run wait for one.
+on:
+  push:
+    branches: ["djsugar"]
+    paths: ["blade-graphics/src/metal/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  clippy:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          rustup toolchain install stable --profile minimal -c clippy
+          rustup default stable
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          for t in aarch64-apple-darwin aarch64-apple-ios; do
+            cargo clippy -p blade-graphics --target $t --no-default-features -- -D warnings
+            cargo clippy -p blade-graphics --target $t -- -D warnings
+          done
