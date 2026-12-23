@@ -347,6 +347,7 @@ pub struct RenderPipeline {
     )>,
 }
 
+// Metal's pipeline states are immutable and may be used from any thread.
 unsafe impl Send for RenderPipeline {}
 unsafe impl Sync for RenderPipeline {}
 
