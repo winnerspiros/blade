@@ -226,6 +226,7 @@ struct Swapchain {
     raw: vk::SwapchainKHR,
     format: crate::TextureFormat,
     alpha: crate::AlphaMode,
+    usage: crate::TextureUsage,
     target_size: [u16; 2],
 }
 

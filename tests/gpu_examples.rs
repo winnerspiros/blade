@@ -1565,6 +1565,7 @@ fn snapshot_pbr_raster() {
             surface_info: gpu::SurfaceInfo {
                 format,
                 alpha: gpu::AlphaMode::Ignored,
+                usage: gpu::TextureUsage::TARGET,
             },
             // matching an sRGB surface: the hardware does the encoding
             color_space: gpu::ColorSpace::Linear,
@@ -1705,6 +1706,7 @@ fn snapshot_animated_skin() {
             surface_info: gpu::SurfaceInfo {
                 format,
                 alpha: gpu::AlphaMode::Ignored,
+                usage: gpu::TextureUsage::TARGET,
             },
             color_space: gpu::ColorSpace::Linear,
             max_debug_lines: 1,
@@ -1994,6 +1996,7 @@ fn render_ray_traced_grid_configured(
             surface_info: gpu::SurfaceInfo {
                 format: capture.format(),
                 alpha: gpu::AlphaMode::Ignored,
+                usage: gpu::TextureUsage::TARGET,
             },
             color_space: gpu::ColorSpace::Linear,
             max_debug_lines: 16,
@@ -2282,6 +2285,7 @@ fn animated_blas_memory_stays_bounded() {
             surface_info: gpu::SurfaceInfo {
                 format: gpu::TextureFormat::Rgba8Unorm,
                 alpha: gpu::AlphaMode::Ignored,
+                usage: gpu::TextureUsage::TARGET,
             },
             color_space: gpu::ColorSpace::Linear,
             max_debug_lines: 1,

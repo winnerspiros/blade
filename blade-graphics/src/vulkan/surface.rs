@@ -6,6 +6,7 @@ impl super::Surface {
         crate::SurfaceInfo {
             format: self.swapchain.format,
             alpha: self.swapchain.alpha,
+            usage: self.swapchain.usage,
         }
     }
 
@@ -148,6 +149,7 @@ impl super::Context {
                 raw: vk::SwapchainKHR::null(),
                 format: crate::TextureFormat::Rgba8Unorm,
                 alpha: crate::AlphaMode::Ignored,
+                usage: crate::TextureUsage::empty(),
                 target_size: [0; 2],
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
@@ -428,13 +430,21 @@ impl super::Context {
             log::error!("Surface formats are incompatible: {:?}", supported_formats);
         }
 
-        let vk_usage = super::resource::map_texture_usage(config.usage, crate::TexelAspects::COLOR);
-        if !capabilities.supported_usage_flags.contains(vk_usage) {
-            log::error!(
-                "Surface usages are incompatible: {:?}",
+        // A usage the surface lacks is left out, so asking for one it may lack is safe.
+        let map = |u| super::resource::map_texture_usage(u, crate::TexelAspects::COLOR);
+        let usage = config
+            .usage
+            .iter()
+            .filter(|&u| capabilities.supported_usage_flags.contains(map(u)))
+            .collect::<crate::TextureUsage>();
+        if usage != config.usage {
+            log::warn!(
+                "Surface usages {:?} are not all supported: {:?}",
+                config.usage,
                 capabilities.supported_usage_flags
             );
         }
+        let vk_usage = map(usage);
 
         let mut full_screen_exclusive_info = vk::SurfaceFullScreenExclusiveInfoEXT {
             full_screen_exclusive: if config.allow_exclusive_full_screen {
@@ -559,6 +569,7 @@ impl super::Context {
             raw: raw_swapchain,
             format,
             alpha,
+            usage,
             target_size,
         };
         Ok(())

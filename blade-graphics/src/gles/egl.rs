@@ -826,7 +826,11 @@ impl super::Context {
             surface: surface_window,
             wl_window: new_wl_window,
             extent: size,
-            info: crate::SurfaceInfo { format, alpha },
+            info: crate::SurfaceInfo {
+                format,
+                alpha,
+                usage: crate::TextureUsage::TARGET,
+            },
             swap_interval,
         });
     }
@@ -954,7 +958,11 @@ impl super::Context {
             surface: window_surface,
             wl_window: new_wl_window,
             extent: size,
-            info: crate::SurfaceInfo { format, alpha },
+            info: crate::SurfaceInfo {
+                format,
+                alpha,
+                usage: crate::TextureUsage::TARGET,
+            },
             swap_interval,
         };
 

@@ -232,6 +232,7 @@ impl crate::xr::Surface {
         crate::SurfaceInfo {
             format: self.swapchain.format,
             alpha: self.swapchain.alpha,
+            usage: self.swapchain.usage,
         }
     }
 
@@ -547,6 +548,7 @@ impl super::Context {
                     raw: vk::SwapchainKHR::null(),
                     format,
                     alpha: crate::AlphaMode::Ignored,
+                    usage: config.usage,
                     target_size: [config.size.width as u16, config.size.height as u16],
                 },
                 view_count: config.view_count.max(1),
@@ -685,6 +687,7 @@ impl super::Context {
             raw: vk::SwapchainKHR::null(),
             format,
             alpha: crate::AlphaMode::Ignored,
+            usage: config.usage,
             target_size,
         };
         surface.view_count = config.view_count.max(1);

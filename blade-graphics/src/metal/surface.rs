@@ -6,6 +6,7 @@ use objc2_quartz_core::CAMetalLayer;
 const SURFACE_INFO: crate::SurfaceInfo = crate::SurfaceInfo {
     format: crate::TextureFormat::Rgba8Unorm,
     alpha: crate::AlphaMode::Ignored,
+    usage: crate::TextureUsage::TARGET,
 };
 
 impl super::Surface {
@@ -128,6 +129,7 @@ impl super::Context {
         };
         surface.info = crate::SurfaceInfo {
             format,
+            usage: config.usage,
             alpha: if config.transparent {
                 crate::AlphaMode::PostMultiplied
             } else {

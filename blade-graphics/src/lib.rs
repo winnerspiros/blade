@@ -1689,6 +1689,8 @@ pub enum AlphaMode {
 pub struct SurfaceInfo {
     pub format: TextureFormat,
     pub alpha: AlphaMode,
+    /// What the frames can be used for: the configured usage, less what the surface can't give.
+    pub usage: TextureUsage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

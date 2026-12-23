@@ -189,6 +189,7 @@ impl super::Context {
             info: crate::SurfaceInfo {
                 format: crate::TextureFormat::Rgba8Unorm,
                 alpha: crate::AlphaMode::PreMultiplied,
+                usage: crate::TextureUsage::TARGET,
             },
             extent: crate::Extent::default(),
         };
