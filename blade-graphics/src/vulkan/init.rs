@@ -869,6 +869,10 @@ fn inspect_adapter(
     let shader_info = supported_extensions.contains(&vk::AMD_SHADER_INFO_NAME);
     let pipeline_executable_properties = pipeline_executable_features.pipeline_executable_info != 0;
     let full_screen_exclusive = supported_extensions.contains(&vk::EXT_FULL_SCREEN_EXCLUSIVE_NAME);
+    let unified_image_layouts = supported_extensions.contains(&unified_image_layouts::NAME)
+        && unified_image_layouts_features.unified_image_layouts == vk::TRUE;
+    // Without it, swapchain images stay in attachment layouts to keep framebuffer compression.
+    log::info!("Unified image layouts: {unified_image_layouts}");
     let incremental_present = supported_extensions.contains(&vk::KHR_INCREMENTAL_PRESENT_NAME);
     let memory_budget = supported_extensions.contains(&vk::EXT_MEMORY_BUDGET_NAME);
 
@@ -937,8 +941,7 @@ fn inspect_adapter(
         cooperative_matrix,
         vulkan_memory_model,
         global_low_priority,
-        unified_image_layouts: supported_extensions.contains(&unified_image_layouts::NAME)
-            && unified_image_layouts_features.unified_image_layouts == vk::TRUE,
+        unified_image_layouts,
         memory_budget,
         bugs,
     })
@@ -1758,6 +1761,7 @@ impl super::Context {
                 None
             },
             incremental_present: desc.presentation && capabilities.incremental_present,
+            unified_image_layouts: capabilities.unified_image_layouts,
             full_screen_exclusive: if desc.presentation && capabilities.full_screen_exclusive {
                 Some(ext::full_screen_exclusive::Device::new(
                     &instance.core,

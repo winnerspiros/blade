@@ -151,6 +151,7 @@ impl super::Context {
                 alpha: crate::AlphaMode::Ignored,
                 usage: crate::TextureUsage::empty(),
                 target_size: [0; 2],
+                attachment_resident: false,
             },
             full_screen_exclusive: fullscreen_exclusive_ext.full_screen_exclusive_supported != 0,
         })
@@ -571,6 +572,9 @@ impl super::Context {
             alpha,
             usage,
             target_size,
+            // Copies move it in and out of transfer layouts; shader access would need GENERAL.
+            attachment_resident: !self.device.unified_image_layouts
+                && (crate::TextureUsage::TARGET | crate::TextureUsage::COPY).contains(usage),
         };
         Ok(())
     }

@@ -74,6 +74,7 @@ impl Image {
             target_size: self.swapchain.target_size,
             format: self.swapchain.format,
             external: None,
+            attachment_resident: false,
         }
     }
 
@@ -83,6 +84,7 @@ impl Image {
             raw: self.internal.view,
             target_size: self.swapchain.target_size,
             aspects: crate::TexelAspects::COLOR,
+            attachment_resident: false,
         }
     }
 
@@ -96,6 +98,7 @@ impl Image {
             raw: self.internal.xr_views[layer as usize],
             target_size: self.swapchain.target_size,
             aspects: crate::TexelAspects::COLOR,
+            attachment_resident: false,
         }
     }
 }
@@ -550,6 +553,7 @@ impl super::Context {
                     alpha: crate::AlphaMode::Ignored,
                     usage: config.usage,
                     target_size: [config.size.width as u16, config.size.height as u16],
+                    attachment_resident: false,
                 },
                 view_count: config.view_count.max(1),
             }
@@ -689,6 +693,7 @@ impl super::Context {
             alpha: crate::AlphaMode::Ignored,
             usage: config.usage,
             target_size,
+            attachment_resident: false,
         };
         surface.view_count = config.view_count.max(1);
     }

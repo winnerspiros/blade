@@ -260,10 +260,18 @@ fn make_buffer_image_copy(
     }
 }
 
+fn attachment_layout(view: &super::TextureView) -> vk::ImageLayout {
+    if view.attachment_resident {
+        vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+    } else {
+        vk::ImageLayout::GENERAL
+    }
+}
+
 fn map_render_target(rt: &crate::RenderTarget) -> vk::RenderingAttachmentInfo<'static> {
     let mut vk_info = vk::RenderingAttachmentInfo::default()
         .image_view(rt.view.raw)
-        .image_layout(vk::ImageLayout::GENERAL);
+        .image_layout(attachment_layout(&rt.view));
 
     match rt.init_op {
         crate::InitOp::Load => vk_info = vk_info.load_op(vk::AttachmentLoadOp::LOAD),
@@ -304,7 +312,7 @@ fn map_render_target(rt: &crate::RenderTarget) -> vk::RenderingAttachmentInfo<'s
     if let crate::FinishOp::ResolveTo(resolve_view) = rt.finish_op {
         vk_info = vk_info
             .resolve_image_view(resolve_view.raw)
-            .resolve_image_layout(vk::ImageLayout::GENERAL)
+            .resolve_image_layout(attachment_layout(&resolve_view))
             .resolve_mode(vk::ResolveModeFlags::AVERAGE);
     }
 
@@ -803,9 +811,23 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
     }
 
     fn init_texture(&mut self, texture: super::Texture) {
+        let (new_layout, dst_stage, dst_access_mask) = if texture.attachment_resident {
+            (
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags::COLOR_ATTACHMENT_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            )
+        } else {
+            (
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE,
+            )
+        };
         let barrier = vk::ImageMemoryBarrier {
             old_layout: vk::ImageLayout::UNDEFINED,
-            new_layout: vk::ImageLayout::GENERAL,
+            new_layout,
+            dst_access_mask,
             image: texture.raw,
             subresource_range: vk::ImageSubresourceRange {
                 aspect_mask: super::map_aspects(texture.format.aspects()),
@@ -821,7 +843,7 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
             self.device.core.cmd_pipeline_barrier(
                 self.buffers[0].raw,
                 vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-                vk::PipelineStageFlags::ALL_COMMANDS,
+                dst_stage,
                 vk::DependencyFlags::empty(),
                 &[],
                 &[],
@@ -863,10 +885,23 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
             });
             return;
         }
-        let wa = &self.device.workarounds;
+        // Only drawing touches a resident image last: copies hand it back to color output.
+        let (old_layout, src_stage, src_access_mask) = if frame.swapchain.attachment_resident {
+            (
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            )
+        } else {
+            (
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::AccessFlags::MEMORY_WRITE | self.device.workarounds.extra_sync_src_access,
+            )
+        };
         self.present = Some({
             let barrier = vk::ImageMemoryBarrier {
-                old_layout: vk::ImageLayout::GENERAL,
+                old_layout,
                 new_layout: vk::ImageLayout::PRESENT_SRC_KHR,
                 image: frame.internal.image,
                 subresource_range: vk::ImageSubresourceRange {
@@ -876,13 +911,13 @@ impl crate::traits::CommandEncoder for super::CommandEncoder {
                     base_array_layer: 0,
                     layer_count: 1,
                 },
-                src_access_mask: vk::AccessFlags::MEMORY_WRITE | wa.extra_sync_src_access,
+                src_access_mask,
                 ..Default::default()
             };
             unsafe {
                 self.device.core.cmd_pipeline_barrier(
                     self.buffers[0].raw,
-                    vk::PipelineStageFlags::ALL_COMMANDS,
+                    src_stage,
                     vk::PipelineStageFlags::BOTTOM_OF_PIPE,
                     vk::DependencyFlags::empty(),
                     &[],
@@ -981,16 +1016,33 @@ impl crate::traits::TransferEncoder for super::TransferCommandEncoder<'_> {
             dst_offset: map_origin(&dst.origin),
             extent: super::map_extent_3d(&size),
         };
+        // Copying within one image needs a layout that both reads and writes.
+        let same = src.texture.raw == dst.texture.raw;
+        let src_layout = if same {
+            vk::ImageLayout::GENERAL
+        } else {
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+        };
+        let src_layout = self.enter_transfer(src.texture, src_layout);
+        let dst_layout = if same {
+            src_layout
+        } else {
+            self.enter_transfer(dst.texture, vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        };
         unsafe {
             self.device.core.cmd_copy_image(
                 self.raw,
                 src.texture.raw,
-                vk::ImageLayout::GENERAL,
+                src_layout,
                 dst.texture.raw,
-                vk::ImageLayout::GENERAL,
+                dst_layout,
                 &[copy],
             )
         };
+        self.leave_transfer(src.texture, src_layout);
+        if !same {
+            self.leave_transfer(dst.texture, dst_layout);
+        }
     }
 
     fn copy_buffer_to_texture(
@@ -1001,15 +1053,17 @@ impl crate::traits::TransferEncoder for super::TransferCommandEncoder<'_> {
         size: crate::Extent,
     ) {
         let copy = make_buffer_image_copy(&src, bytes_per_row, &dst, &size);
+        let layout = self.enter_transfer(dst.texture, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
         unsafe {
             self.device.core.cmd_copy_buffer_to_image(
                 self.raw,
                 src.buffer.raw,
                 dst.texture.raw,
-                vk::ImageLayout::GENERAL,
+                layout,
                 &[copy],
             )
         };
+        self.leave_transfer(dst.texture, layout);
     }
 
     fn copy_texture_to_buffer(
@@ -1020,15 +1074,104 @@ impl crate::traits::TransferEncoder for super::TransferCommandEncoder<'_> {
         size: crate::Extent,
     ) {
         let copy = make_buffer_image_copy(&dst, bytes_per_row, &src, &size);
+        let layout = self.enter_transfer(src.texture, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
         unsafe {
             self.device.core.cmd_copy_image_to_buffer(
                 self.raw,
                 src.texture.raw,
-                vk::ImageLayout::GENERAL,
+                layout,
                 dst.buffer.raw,
                 &[copy],
             )
         };
+        self.leave_transfer(src.texture, layout);
+    }
+}
+
+impl super::TransferCommandEncoder<'_> {
+    /// Moves an attachment-resident texture into `layout` for a copy and
+    /// returns the layout to copy with; any other texture stays GENERAL.
+    fn enter_transfer(&self, texture: super::Texture, layout: vk::ImageLayout) -> vk::ImageLayout {
+        if texture.attachment_resident {
+            self.relayout(
+                texture,
+                (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, layout),
+                (
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                    vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                ),
+                (vk::PipelineStageFlags::TRANSFER, transfer_access(layout)),
+            );
+            layout
+        } else {
+            vk::ImageLayout::GENERAL
+        }
+    }
+
+    /// Returns an attachment-resident texture from a copy to its resting layout,
+    /// ready for drawing or another copy.
+    fn leave_transfer(&self, texture: super::Texture, layout: vk::ImageLayout) {
+        if texture.attachment_resident {
+            self.relayout(
+                texture,
+                (layout, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
+                (
+                    vk::PipelineStageFlags::TRANSFER,
+                    transfer_access(layout) & vk::AccessFlags::TRANSFER_WRITE,
+                ),
+                (
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                        | vk::PipelineStageFlags::TRANSFER,
+                    vk::AccessFlags::COLOR_ATTACHMENT_READ
+                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                        | vk::AccessFlags::TRANSFER_READ
+                        | vk::AccessFlags::TRANSFER_WRITE,
+                ),
+            );
+        }
+    }
+
+    fn relayout(
+        &self,
+        texture: super::Texture,
+        (old_layout, new_layout): (vk::ImageLayout, vk::ImageLayout),
+        (src_stage, src_access_mask): (vk::PipelineStageFlags, vk::AccessFlags),
+        (dst_stage, dst_access_mask): (vk::PipelineStageFlags, vk::AccessFlags),
+    ) {
+        let barrier = vk::ImageMemoryBarrier {
+            old_layout,
+            new_layout,
+            src_access_mask,
+            dst_access_mask,
+            image: texture.raw,
+            subresource_range: vk::ImageSubresourceRange {
+                aspect_mask: super::map_aspects(texture.format.aspects()),
+                base_mip_level: 0,
+                level_count: vk::REMAINING_MIP_LEVELS,
+                base_array_layer: 0,
+                layer_count: vk::REMAINING_ARRAY_LAYERS,
+            },
+            ..Default::default()
+        };
+        unsafe {
+            self.device.core.cmd_pipeline_barrier(
+                self.raw,
+                src_stage,
+                dst_stage,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[barrier],
+            );
+        }
+    }
+}
+
+fn transfer_access(layout: vk::ImageLayout) -> vk::AccessFlags {
+    match layout {
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL => vk::AccessFlags::TRANSFER_READ,
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL => vk::AccessFlags::TRANSFER_WRITE,
+        _ => vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE,
     }
 }
 

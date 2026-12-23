@@ -190,6 +190,8 @@ struct Device {
     full_screen_exclusive: Option<ash::ext::full_screen_exclusive::Device>,
     /// `VK_KHR_incremental_present` is enabled.
     incremental_present: bool,
+    /// `VK_KHR_unified_image_layouts`: GENERAL costs nothing, so no layout is tracked.
+    unified_image_layouts: bool,
     #[cfg(target_os = "windows")]
     external_memory: Option<ash::khr::external_memory_win32::Device>,
     #[cfg(not(target_os = "windows"))]
@@ -237,6 +239,7 @@ struct Swapchain {
     alpha: crate::AlphaMode,
     usage: crate::TextureUsage,
     target_size: [u16; 2],
+    attachment_resident: bool,
 }
 
 pub struct Surface {
@@ -284,6 +287,7 @@ impl Frame {
             target_size: self.swapchain.target_size,
             format: self.swapchain.format,
             external: None,
+            attachment_resident: self.swapchain.attachment_resident,
         }
     }
 
@@ -292,6 +296,7 @@ impl Frame {
             raw: self.internal.view,
             target_size: self.swapchain.target_size,
             aspects: crate::TexelAspects::COLOR,
+            attachment_resident: self.swapchain.attachment_resident,
         }
     }
 
@@ -309,6 +314,7 @@ impl Frame {
             raw,
             target_size: self.swapchain.target_size,
             aspects: crate::TexelAspects::COLOR,
+            attachment_resident: false,
         }
     }
 
@@ -435,6 +441,9 @@ pub struct Texture {
     target_size: [u16; 2],
     format: crate::TextureFormat,
     external: Option<crate::ExternalMemorySource>,
+    /// Rests in COLOR_ATTACHMENT_OPTIMAL between passes instead of GENERAL,
+    /// which keeps tile-based GPUs' framebuffer compression on.
+    attachment_resident: bool,
 }
 
 impl Default for Texture {
@@ -445,6 +454,7 @@ impl Default for Texture {
             target_size: [0; 2],
             format: crate::TextureFormat::Rgba8Unorm,
             external: None,
+            attachment_resident: false,
         }
     }
 }
@@ -454,6 +464,7 @@ pub struct TextureView {
     raw: vk::ImageView,
     target_size: [u16; 2],
     aspects: crate::TexelAspects,
+    attachment_resident: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]

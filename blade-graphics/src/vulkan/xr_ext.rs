@@ -429,6 +429,7 @@ impl super::Context {
                 target_size,
                 format: crate::TextureFormat::Depth16Unorm,
                 external: None,
+                attachment_resident: false,
             };
             let view_info = vk::ImageViewCreateInfo {
                 image: texture.raw,
@@ -456,6 +457,7 @@ impl super::Context {
                 raw,
                 target_size,
                 aspects: crate::TexelAspects::DEPTH,
+                attachment_resident: false,
             });
         }
         Some(depth)

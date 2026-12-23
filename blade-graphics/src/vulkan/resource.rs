@@ -628,6 +628,7 @@ impl crate::traits::ResourceDevice for super::Context {
             target_size: [desc.size.width as u16, desc.size.height as u16],
             format: desc.format,
             external: fetch_external_source(&self.device, allocation),
+            attachment_resident: false,
         }
     }
 
@@ -668,6 +669,7 @@ impl crate::traits::ResourceDevice for super::Context {
                 (texture.target_size[1] >> desc.subresources.base_mip_level).max(1),
             ],
             aspects,
+            attachment_resident: texture.attachment_resident,
         }
     }
 
