@@ -56,9 +56,13 @@ pub(super) fn combine(spv: &mut Vec<u32>, set: u32, binding: u32) {
             texture = Some((i[2], pointee(i[1])));
         }
     }
-    let (Some((texture, image_type)), Some(sampler)) = (texture, sampler) else {
-        panic!("Y'CbCr binding {set}:{binding} needs its texture and sampler used together");
+    let (texture, sampler) = match (texture, sampler) {
+        // A stage that reads neither, such as the vertex stage, has nothing to combine.
+        (None, None) => return,
+        (Some(texture), Some(sampler)) => (texture, sampler),
+        _ => panic!("Y'CbCr binding {set}:{binding} needs its texture and sampler used together"),
     };
+    let (texture, image_type) = texture;
     let sampled = all
         .iter()
         .find(|i| op(i) == OP_TYPE_SAMPLED_IMAGE && i[2] == image_type)
@@ -138,5 +142,18 @@ mod tests {
         assert_eq!(op(super::OP_VARIABLE), 3);
         assert_eq!(op(super::OP_IMAGE), 1);
         assert_eq!(op(super::OP_TYPE_POINTER), 5);
+    }
+
+    #[test]
+    fn stage_without_the_texture_is_left_alone() {
+        let source = "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4(0.0); }";
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        let info = naga::valid::Validator::new(Default::default(), Default::default())
+            .validate(&module)
+            .unwrap();
+        let mut words = spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
+        let before = words.clone();
+        super::combine(&mut words, 0, 0);
+        assert_eq!(words, before);
     }
 }
