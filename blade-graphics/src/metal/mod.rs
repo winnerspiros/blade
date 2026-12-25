@@ -11,6 +11,7 @@ use std::{
 };
 
 mod command;
+mod iosurface;
 mod pipeline;
 mod resource;
 mod surface;

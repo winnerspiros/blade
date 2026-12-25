@@ -578,13 +578,17 @@ fn inspect_adapter(
     if atomic_float_extension {
         features2_khr = features2_khr.push_next(&mut atomic_float_features);
     }
-    let hardware_buffer_extensions = cfg!(target_os = "android")
-        && [
-            vk::ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_NAME,
-            vk::EXT_QUEUE_FAMILY_FOREIGN_NAME,
-        ]
-        .iter()
-        .all(|&name| has(name));
+    let hardware_buffer_extensions = if cfg!(target_os = "windows") {
+        has(vk::KHR_EXTERNAL_MEMORY_NAME) && has(vk::KHR_EXTERNAL_MEMORY_WIN32_NAME)
+    } else {
+        cfg!(target_os = "android")
+            && [
+                vk::ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_NAME,
+                vk::EXT_QUEUE_FAMILY_FOREIGN_NAME,
+            ]
+            .iter()
+            .all(|&name| has(name))
+    };
     if hardware_buffer_extensions {
         features2_khr = features2_khr.push_next(&mut ycbcr_features);
     }
@@ -1557,7 +1561,7 @@ impl super::Context {
             if use_low_priority {
                 device_extensions.push(vk::KHR_GLOBAL_PRIORITY_NAME);
             }
-            if capabilities.hardware_buffer {
+            if capabilities.hardware_buffer && cfg!(target_os = "android") {
                 device_extensions.push(vk::ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_NAME);
                 device_extensions.push(vk::EXT_QUEUE_FAMILY_FOREIGN_NAME);
             }
@@ -1958,6 +1962,8 @@ impl super::Context {
                 None
             },
             min_imported_host_pointer_alignment: capabilities.min_imported_host_pointer_alignment,
+            #[cfg(target_os = "windows")]
+            hardware_buffer: capabilities.hardware_buffer && capabilities.external_memory,
             #[cfg(target_os = "android")]
             hardware_buffer: capabilities.hardware_buffer.then(|| {
                 ash::android::external_memory_android_hardware_buffer::Device::new(

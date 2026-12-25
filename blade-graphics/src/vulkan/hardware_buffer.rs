@@ -1,6 +1,8 @@
-//! Android hardware buffers (a video decoder's frames) read in place as Y'CbCr textures.
+//! A video decoder's frames read in place as Y'CbCr textures: Android hardware buffers,
+//! and on Windows D3D11 textures shared by NT handle (see `d3d11.rs`).
 
 use ash::vk;
+#[cfg(target_os = "android")]
 use std::ffi::c_void;
 
 /// How a Y'CbCr sampler turns the stored codes into what the shader reads.
@@ -16,33 +18,35 @@ pub enum YcbcrModel {
 /// The format of a kind of hardware buffer, as its imports and their sampler must share it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HardwareBufferFormat {
-    format: vk::Format,
-    external: u64,
-    features: vk::FormatFeatureFlags,
+    pub(super) format: vk::Format,
+    pub(super) external: u64,
+    pub(super) features: vk::FormatFeatureFlags,
 }
 
 /// A sampler with an immutable Y'CbCr conversion, for `ShaderBinding::YcbcrTexture`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct YcbcrSampler {
     pub sampler: super::Sampler,
-    conversion: vk::SamplerYcbcrConversion,
-    format: HardwareBufferFormat,
+    pub(super) conversion: vk::SamplerYcbcrConversion,
+    pub(super) format: HardwareBufferFormat,
 }
 
 /// A hardware buffer bound to Vulkan memory; it holds a reference to the buffer until destroyed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HardwareBufferImage {
-    image: vk::Image,
-    memory: vk::DeviceMemory,
+    pub(super) image: vk::Image,
+    pub(super) memory: vk::DeviceMemory,
     pub view: super::TextureView,
 }
 
 impl super::Context {
+    #[cfg(target_os = "android")]
     /// Whether hardware buffers can be imported and sampled with Y'CbCr conversion.
     pub fn imports_hardware_buffers(&self) -> bool {
         self.device.hardware_buffer.is_some()
     }
 
+    #[cfg(target_os = "android")]
     fn hardware_buffer_properties(
         &self,
         buffer: *mut c_void,
@@ -76,6 +80,7 @@ impl super::Context {
     ///
     /// # Safety
     /// `buffer` must be a valid `AHardwareBuffer` pointer.
+    #[cfg(target_os = "android")]
     pub unsafe fn hardware_buffer_format(
         &self,
         buffer: *mut c_void,
@@ -99,7 +104,6 @@ impl super::Context {
         } else {
             vk::ChromaLocation::MIDPOINT
         };
-        let mut external = vk::ExternalFormatANDROID::default().external_format(format.external);
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
             .format(format.format)
             .ycbcr_model(match model {
@@ -115,8 +119,11 @@ impl super::Context {
             })
             .x_chroma_offset(offset)
             .y_chroma_offset(offset)
-            .chroma_filter(vk::Filter::NEAREST)
-            .push_next(&mut external);
+            .chroma_filter(vk::Filter::NEAREST);
+        #[cfg(target_os = "android")]
+        let mut external = vk::ExternalFormatANDROID::default().external_format(format.external);
+        #[cfg(target_os = "android")]
+        let info = info.push_next(&mut external);
         let core = &self.device.core;
         let conversion = unsafe { core.create_sampler_ycbcr_conversion(&info, None) }.unwrap();
         let mut with = vk::SamplerYcbcrConversionInfo::default().conversion(conversion);
@@ -149,6 +156,7 @@ impl super::Context {
     ///
     /// # Safety
     /// `buffer` must be a valid `AHardwareBuffer` pointer; the import takes its own reference.
+    #[cfg(target_os = "android")]
     pub unsafe fn import_hardware_buffer(
         &self,
         buffer: *mut c_void,
@@ -246,7 +254,11 @@ impl super::CommandEncoder {
         let barrier = vk::ImageMemoryBarrier::default()
             .old_layout(vk::ImageLayout::UNDEFINED)
             .new_layout(vk::ImageLayout::GENERAL)
-            .src_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT)
+            .src_queue_family_index(if cfg!(target_os = "android") {
+                vk::QUEUE_FAMILY_FOREIGN_EXT
+            } else {
+                vk::QUEUE_FAMILY_EXTERNAL
+            })
             .dst_queue_family_index(self.queue_family_index)
             .dst_access_mask(vk::AccessFlags::SHADER_READ)
             .image(image.image)
