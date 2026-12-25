@@ -141,9 +141,18 @@ impl super::Context {
             },
         };
         let vsync = match config.display_sync {
-            crate::DisplaySync::Block | crate::DisplaySync::Latest => true,
-            crate::DisplaySync::Recent | crate::DisplaySync::Tear => false,
+            // Metal has no mailbox: the compositor already shows the newest
+            // drawable, so only `Tear` turns display sync off.
+            crate::DisplaySync::Block | crate::DisplaySync::Latest | crate::DisplaySync::Recent => {
+                true
+            }
+            crate::DisplaySync::Tear => false,
         };
+        let drawables = match config.frame_count {
+            0 => 3,
+            n => n.clamp(2, 3),
+        };
+        let framebuffer_only = config.usage == crate::TextureUsage::TARGET;
 
         {
             surface.render_layer.setOpaque(!config.transparent);
@@ -151,15 +160,20 @@ impl super::Context {
             surface
                 .render_layer
                 .setPixelFormat(super::map_texture_format(surface.info.format));
-            surface
-                .render_layer
-                .setFramebufferOnly(config.usage == crate::TextureUsage::TARGET);
-            surface.render_layer.setMaximumDrawableCount(3);
+            surface.render_layer.setFramebufferOnly(framebuffer_only);
+            surface.render_layer.setMaximumDrawableCount(drawables as _);
             surface.render_layer.setDrawableSize(CGSize {
                 width: config.size.width as f64,
                 height: config.size.height as f64,
             });
             surface.render_layer.setDisplaySyncEnabled(vsync);
         }
+        log::info!(
+            "Metal layer {}x{} {:?}: display sync {vsync}, {drawables} drawables, framebuffer only {framebuffer_only}, opaque {}",
+            config.size.width,
+            config.size.height,
+            surface.info.format,
+            !config.transparent,
+        );
     }
 }

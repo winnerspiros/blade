@@ -1668,7 +1668,7 @@ pub enum DisplaySync {
     #[default]
     Block,
     /// Display the most recently presented frame.
-    /// Falls back to `Tear` if unsupported.
+    /// Falls back to `Tear` if unsupported; Metal keeps display sync on.
     Recent,
     /// Show the newest frame ready at each refresh, never tearing; a present
     /// waits only when every image is queued. Vulkan's `FIFO_LATEST_READY`,
@@ -1701,7 +1701,7 @@ pub struct SurfaceConfig {
     pub transparent: bool,
     pub allow_exclusive_full_screen: bool,
     /// Swapchain images to ask for; 0 keeps the backend's choice.
-    /// Two images give one frame of latency. Vulkan only.
+    /// Two images give one frame of latency. Vulkan, and Metal's drawable count (2 or 3).
     pub frame_count: u32,
     /// Most presented frames still waiting for the screen when a new one is
     /// acquired; 0 leaves it to the swapchain. With present wait unsupported,
