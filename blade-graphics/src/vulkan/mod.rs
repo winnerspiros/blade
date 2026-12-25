@@ -203,6 +203,8 @@ struct Device {
     present_wait: Option<khr::present_wait::Device>,
     /// `VK_KHR_unified_image_layouts`: GENERAL costs nothing, so no layout is tracked.
     unified_image_layouts: bool,
+    /// `VK_EXT_image_compression_control`, to log the compression swapchain images get.
+    image_compression: Option<ash::ext::image_compression_control::Device>,
     #[cfg(target_os = "windows")]
     external_memory: Option<ash::khr::external_memory_win32::Device>,
     #[cfg(not(target_os = "windows"))]

@@ -217,6 +217,8 @@ struct AdapterCapabilities {
     global_low_priority: bool,
     unified_image_layouts: bool,
     memory_budget: bool,
+    /// `VK_EXT_image_compression_control`, to read whether swapchain images keep framebuffer compression.
+    image_compression: bool,
     /// Android hardware buffers import as Y'CbCr sampled images.
     hardware_buffer: bool,
     bugs: SystemBugs,
@@ -524,6 +526,9 @@ fn inspect_adapter(
         .into_iter()
         .find(|name| desc.presentation && supported_extensions.contains(name));
     let mut fifo_latest_ready_features = fifo_latest_ready::PhysicalDeviceFeatures::default();
+    let compression_extension =
+        supported_extensions.contains(&vk::EXT_IMAGE_COMPRESSION_CONTROL_NAME);
+    let mut compression_features = vk::PhysicalDeviceImageCompressionControlFeaturesEXT::default();
     let mut features2_khr = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut inline_uniform_block_features)
         .push_next(&mut timeline_semaphore_features)
@@ -563,6 +568,9 @@ fn inspect_adapter(
     }
     if fifo_latest_ready_name.is_some() {
         features2_khr = features2_khr.push_next(&mut fifo_latest_ready_features);
+    }
+    if compression_extension {
+        features2_khr = features2_khr.push_next(&mut compression_features);
     }
     if supported_extensions.contains(&vk::KHR_PIPELINE_EXECUTABLE_PROPERTIES_NAME) {
         features2_khr = features2_khr.push_next(&mut pipeline_executable_features);
@@ -957,6 +965,9 @@ fn inspect_adapter(
         .filter(|_| fifo_latest_ready_features.present_mode_fifo_latest_ready == vk::TRUE);
     log::info!("FIFO latest ready: {fifo_latest_ready:?}");
     let memory_budget = supported_extensions.contains(&vk::EXT_MEMORY_BUDGET_NAME);
+    let image_compression =
+        compression_extension && compression_features.image_compression_control == vk::TRUE;
+    log::info!("Image compression control: {image_compression}");
     let hardware_buffer =
         hardware_buffer_extensions && ycbcr_features.sampler_ycbcr_conversion == vk::TRUE;
     log::info!("Hardware buffer import: {hardware_buffer}");
@@ -1031,6 +1042,7 @@ fn inspect_adapter(
         global_low_priority,
         unified_image_layouts,
         memory_budget,
+        image_compression,
         hardware_buffer,
         bugs,
     })
@@ -1451,6 +1463,9 @@ impl super::Context {
                 if let Some(name) = capabilities.fifo_latest_ready {
                     device_extensions.push(name);
                 }
+                if capabilities.image_compression {
+                    device_extensions.push(vk::EXT_IMAGE_COMPRESSION_CONTROL_NAME);
+                }
             }
             if capabilities.layered {
                 log::info!("Enabling Vulkan Portability");
@@ -1746,6 +1761,12 @@ impl super::Context {
             if desc.presentation && capabilities.fifo_latest_ready.is_some() {
                 device_create_info = device_create_info.push_next(&mut fifo_latest_ready_features);
             }
+            let mut compression_features =
+                vk::PhysicalDeviceImageCompressionControlFeaturesEXT::default()
+                    .image_compression_control(true);
+            if desc.presentation && capabilities.image_compression {
+                device_create_info = device_create_info.push_next(&mut compression_features);
+            }
 
             // TODO: Replace with ash typed struct once available.
             let mut khr_unified_image_layouts;
@@ -1902,6 +1923,14 @@ impl super::Context {
                 None
             },
             unified_image_layouts: capabilities.unified_image_layouts,
+            image_compression: if desc.presentation && capabilities.image_compression {
+                Some(ext::image_compression_control::Device::new(
+                    &instance.core,
+                    &device_core,
+                ))
+            } else {
+                None
+            },
             full_screen_exclusive: if desc.presentation && capabilities.full_screen_exclusive {
                 Some(ext::full_screen_exclusive::Device::new(
                     &instance.core,

@@ -683,6 +683,20 @@ impl super::Context {
                 xr_views: [vk::ImageView::null(); super::MAX_XR_VIEWS],
             });
         }
+        if let (Some(ext), Some(frame)) = (&self.device.image_compression, surface.frames.first()) {
+            let mut compression = vk::ImageCompressionPropertiesEXT::default();
+            let mut layout = vk::SubresourceLayout2EXT::default().push_next(&mut compression);
+            let subresource = vk::ImageSubresource2EXT::default().image_subresource(
+                vk::ImageSubresource::default().aspect_mask(vk::ImageAspectFlags::COLOR),
+            );
+            unsafe { ext.get_image_subresource_layout2(frame.image, &subresource, &mut layout) };
+            // DISABLED means the driver dropped AFBC/UBWC/DCC, e.g. for the TRANSFER usage.
+            log::info!(
+                "Swapchain compression {:?}, fixed rate {:?}, usage {vk_usage:?}",
+                compression.image_compression_flags,
+                compression.image_compression_fixed_rate_flags,
+            );
+        }
         surface.present_wait = self.device.present_wait.clone().filter(|_| paced);
         // A swapchain shrunk to latency + 1 images misses vsyncs on 120 Hz Android.
         surface.submit_pacing = (paced && surface.present_wait.is_none()).then(|| {
