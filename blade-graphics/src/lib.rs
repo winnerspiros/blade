@@ -1670,7 +1670,12 @@ pub enum DisplaySync {
     /// Display the most recently presented frame.
     /// Falls back to `Tear` if unsupported.
     Recent,
+    /// Show the newest frame ready at each refresh, never tearing; a present
+    /// waits only when every image is queued. Vulkan's `FIFO_LATEST_READY`,
+    /// else `Block`.
+    Latest,
     /// Tear the currently displayed frame when presenting a new one.
+    /// Vulkan falls back to `MAILBOX`, then `FIFO`.
     Tear,
 }
 

@@ -549,7 +549,7 @@ impl super::Context {
             crate::ColorSpace::Srgb => crate::TextureFormat::Rgba8Unorm,
         };
         let swap_interval = match config.display_sync {
-            crate::DisplaySync::Block => 1,
+            crate::DisplaySync::Block | crate::DisplaySync::Latest => 1,
             crate::DisplaySync::Recent | crate::DisplaySync::Tear => 0,
         };
 

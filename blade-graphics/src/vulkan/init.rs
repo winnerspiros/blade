@@ -77,6 +77,41 @@ mod shader_bfloat16 {
     unsafe impl vk::ExtendsDeviceCreateInfo for PhysicalDeviceFeatures {}
 }
 
+// TODO: Remove once `ash` includes VK_EXT/KHR_present_mode_fifo_latest_ready bindings.
+mod fifo_latest_ready {
+    use ash::vk;
+    use std::ffi;
+
+    pub const EXT_NAME: &ffi::CStr = c"VK_EXT_present_mode_fifo_latest_ready";
+    pub const KHR_NAME: &ffi::CStr = c"VK_KHR_present_mode_fifo_latest_ready";
+    pub const MODE: vk::PresentModeKHR = vk::PresentModeKHR::from_raw(1_000_361_000);
+    const STRUCTURE_TYPE: i32 = 1_000_361_000;
+
+    #[derive(Clone, Copy, Debug)]
+    #[repr(C)]
+    pub struct PhysicalDeviceFeatures {
+        pub s_type: vk::StructureType,
+        pub p_next: *mut ffi::c_void,
+        pub present_mode_fifo_latest_ready: vk::Bool32,
+    }
+    impl Default for PhysicalDeviceFeatures {
+        fn default() -> Self {
+            Self {
+                s_type: vk::StructureType::from_raw(STRUCTURE_TYPE),
+                p_next: std::ptr::null_mut(),
+                present_mode_fifo_latest_ready: vk::FALSE,
+            }
+        }
+    }
+    unsafe impl vk::TaggedStructure for PhysicalDeviceFeatures {
+        const STRUCTURE_TYPE: vk::StructureType = vk::StructureType::from_raw(STRUCTURE_TYPE);
+    }
+    unsafe impl vk::ExtendsPhysicalDeviceFeatures2 for PhysicalDeviceFeatures {}
+    unsafe impl vk::ExtendsDeviceCreateInfo for PhysicalDeviceFeatures {}
+}
+
+pub(super) const FIFO_LATEST_READY: vk::PresentModeKHR = fifo_latest_ready::MODE;
+
 mod db {
     pub mod intel {
         pub const VENDOR: u32 = 0x8086;
@@ -151,6 +186,8 @@ struct AdapterCapabilities {
     max_push_descriptors: u32,
     /// `VK_KHR_present_id` and `VK_KHR_present_wait`, both enabled.
     present_wait: bool,
+    /// The `VK_*_present_mode_fifo_latest_ready` extension to enable, when its feature is there.
+    fifo_latest_ready: Option<&'static std::ffi::CStr>,
     /// `VK_KHR_dynamic_rendering`, which render passes and render pipelines
     /// need. Compute-only contexts work without it (e.g. Adreno 6xx drivers
     /// that stop at Vulkan 1.1).
@@ -483,6 +520,10 @@ fn inspect_adapter(
         && supported_extensions.contains(&vk::KHR_PRESENT_WAIT_NAME);
     let mut present_id_features = vk::PhysicalDevicePresentIdFeaturesKHR::default();
     let mut present_wait_features = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+    let fifo_latest_ready_name = [fifo_latest_ready::KHR_NAME, fifo_latest_ready::EXT_NAME]
+        .into_iter()
+        .find(|name| desc.presentation && supported_extensions.contains(name));
+    let mut fifo_latest_ready_features = fifo_latest_ready::PhysicalDeviceFeatures::default();
     let mut features2_khr = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut inline_uniform_block_features)
         .push_next(&mut timeline_semaphore_features)
@@ -519,6 +560,9 @@ fn inspect_adapter(
         features2_khr = features2_khr
             .push_next(&mut present_id_features)
             .push_next(&mut present_wait_features);
+    }
+    if fifo_latest_ready_name.is_some() {
+        features2_khr = features2_khr.push_next(&mut fifo_latest_ready_features);
     }
     if supported_extensions.contains(&vk::KHR_PIPELINE_EXECUTABLE_PROPERTIES_NAME) {
         features2_khr = features2_khr.push_next(&mut pipeline_executable_features);
@@ -909,6 +953,9 @@ fn inspect_adapter(
         && present_id_features.present_id == vk::TRUE
         && present_wait_features.present_wait == vk::TRUE;
     log::info!("Present wait: {present_wait}");
+    let fifo_latest_ready = fifo_latest_ready_name
+        .filter(|_| fifo_latest_ready_features.present_mode_fifo_latest_ready == vk::TRUE);
+    log::info!("FIFO latest ready: {fifo_latest_ready:?}");
     let memory_budget = supported_extensions.contains(&vk::EXT_MEMORY_BUDGET_NAME);
     let hardware_buffer =
         hardware_buffer_extensions && ycbcr_features.sampler_ycbcr_conversion == vk::TRUE;
@@ -964,6 +1011,7 @@ fn inspect_adapter(
         incremental_present,
         max_push_descriptors: push_descriptor_properties.max_push_descriptors,
         present_wait,
+        fifo_latest_ready,
         external_memory,
         external_memory_host,
         min_imported_host_pointer_alignment,
@@ -1400,6 +1448,9 @@ impl super::Context {
                     device_extensions.push(vk::KHR_PRESENT_ID_NAME);
                     device_extensions.push(vk::KHR_PRESENT_WAIT_NAME);
                 }
+                if let Some(name) = capabilities.fifo_latest_ready {
+                    device_extensions.push(name);
+                }
             }
             if capabilities.layered {
                 log::info!("Enabling Vulkan Portability");
@@ -1688,6 +1739,13 @@ impl super::Context {
                     .push_next(&mut present_id_features)
                     .push_next(&mut present_wait_features);
             }
+            let mut fifo_latest_ready_features = fifo_latest_ready::PhysicalDeviceFeatures {
+                present_mode_fifo_latest_ready: vk::TRUE,
+                ..Default::default()
+            };
+            if desc.presentation && capabilities.fifo_latest_ready.is_some() {
+                device_create_info = device_create_info.push_next(&mut fifo_latest_ready_features);
+            }
 
             // TODO: Replace with ash typed struct once available.
             let mut khr_unified_image_layouts;
@@ -1837,6 +1895,7 @@ impl super::Context {
                 None
             },
             incremental_present: desc.presentation && capabilities.incremental_present,
+            fifo_latest_ready: desc.presentation && capabilities.fifo_latest_ready.is_some(),
             present_wait: if desc.presentation && capabilities.present_wait {
                 Some(khr::present_wait::Device::new(&instance.core, &device_core))
             } else {

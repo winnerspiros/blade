@@ -422,7 +422,16 @@ impl super::Context {
                 ]
                 .as_slice(),
             ),
-            crate::DisplaySync::Tear => (2, [vk::PresentModeKHR::IMMEDIATE].as_slice()),
+            crate::DisplaySync::Latest => (
+                3,
+                [super::init::FIFO_LATEST_READY, vk::PresentModeKHR::FIFO].as_slice(),
+            ),
+            // Android offers no IMMEDIATE: MAILBOX is as quick there, as the compositor
+            // takes the newest frame at each refresh.
+            crate::DisplaySync::Tear => (
+                2,
+                [vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX].as_slice(),
+            ),
         };
         let paced = config.max_frame_latency != 0;
         let requested_frame_count = match config.frame_count {
@@ -437,7 +446,13 @@ impl super::Context {
         let present_modes = match unsafe {
             khr_surface.get_physical_device_surface_present_modes(self.physical_device, surface.raw)
         } {
-            Ok(modes) => modes,
+            Ok(mut modes) => {
+                // Listed by the surface only once its extension is enabled.
+                if !self.device.fifo_latest_ready {
+                    modes.retain(|&m| m != super::init::FIFO_LATEST_READY);
+                }
+                modes
+            }
             Err(error) => return fail(surface, map_surface_error(error)),
         };
         // FIFO is the one mode every driver has to offer.
@@ -446,7 +461,10 @@ impl super::Context {
             .copied()
             .find(|mode| present_modes.contains(mode))
             .unwrap_or(vk::PresentModeKHR::FIFO);
-        log::info!("Using surface present mode {:?}", present_mode);
+        log::info!(
+            "Present mode {present_mode:?} for {:?}, of {present_modes:?}",
+            config.display_sync
+        );
 
         let queue_families = [self.queue_family_index];
 
@@ -676,6 +694,14 @@ impl super::Context {
                 acquired: VecDeque::new(),
             }
         });
+        log::info!(
+            "Swapchain {}x{}, {} images (least {}), display turn {:?}, drawn turned {transform:?}, alpha {composite_alpha:?}, usage {vk_usage:?}",
+            size.width,
+            size.height,
+            effective_frame_count,
+            capabilities.min_image_count,
+            capabilities.current_transform,
+        );
         surface.max_frame_latency = config.max_frame_latency;
         surface.first_present_id = surface.next_present_id;
         surface.swapchain = super::Swapchain {

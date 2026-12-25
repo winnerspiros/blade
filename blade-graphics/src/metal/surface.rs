@@ -141,7 +141,7 @@ impl super::Context {
             },
         };
         let vsync = match config.display_sync {
-            crate::DisplaySync::Block => true,
+            crate::DisplaySync::Block | crate::DisplaySync::Latest => true,
             crate::DisplaySync::Recent | crate::DisplaySync::Tear => false,
         };
 

@@ -198,6 +198,8 @@ struct Device {
     full_screen_exclusive: Option<ash::ext::full_screen_exclusive::Device>,
     /// `VK_KHR_incremental_present` is enabled.
     incremental_present: bool,
+    /// `VK_*_present_mode_fifo_latest_ready` is enabled.
+    fifo_latest_ready: bool,
     present_wait: Option<khr::present_wait::Device>,
     /// `VK_KHR_unified_image_layouts`: GENERAL costs nothing, so no layout is tracked.
     unified_image_layouts: bool,
