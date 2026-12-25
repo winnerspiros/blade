@@ -41,7 +41,6 @@ impl super::Context {
                 descriptor.setHeight(height as usize);
                 descriptor.setPixelFormat(super::map_texture_format(format));
                 descriptor.setUsage(metal::MTLTextureUsage::ShaderRead);
-                descriptor.setStorageMode(metal::MTLStorageMode::Shared);
                 let device = self.device.lock().unwrap();
                 let surface = surface.cast::<IoSurface>();
                 msg_send![&**device, newTextureWithDescriptor: &*descriptor, iosurface: surface, plane: plane]
